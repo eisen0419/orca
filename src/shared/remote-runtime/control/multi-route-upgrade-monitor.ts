@@ -1,4 +1,6 @@
 import type { PairedRuntimeConnection } from '../pairing/paired-runtime-connection'
+import { RUNTIME_BINARY_CHANNELS_CAPABILITY } from '../protocol/runtime-binary-channel'
+import { remoteRuntimeClientCapabilities } from '../remote-runtime-client-capabilities'
 import type { RemoteRuntimeSocketLivenessOptions } from '../remote-runtime-socket-liveness'
 import { directRuntimeChannelOpener } from './remote-runtime-direct-authenticated-channel'
 import type { RemoteRuntimeSharedControlConnection } from './remote-runtime-shared-control-connection'
@@ -97,7 +99,8 @@ export function startEnvironmentUpgradeMonitor(
   environmentId: string,
   pairedConnection: PairedRuntimeConnection,
   connection: RemoteRuntimeSharedControlConnection,
-  clientCapabilities: readonly string[]
+  clientCapabilities: readonly string[],
+  binaryChannelsEnabled?: () => boolean
 ): void {
   upgradeMonitors.get(environmentId)?.stop()
   const monitor = new MultiRouteUpgradeMonitor({
@@ -105,8 +108,15 @@ export function startEnvironmentUpgradeMonitor(
     connection,
     getActiveRank: () => getActiveMultiRoute(environmentId)?.rank,
     getBetterCandidates: () =>
-      buildRankedCandidateConnections(pairedConnection, getDiscoveredDirectEndpoints(environmentId)),
-    clientCapabilities: () => clientCapabilities
+      buildRankedCandidateConnections(
+        pairedConnection,
+        getDiscoveredDirectEndpoints(environmentId)
+      ),
+    clientCapabilities: () =>
+      remoteRuntimeClientCapabilities([
+        ...clientCapabilities,
+        ...(binaryChannelsEnabled?.() ? [RUNTIME_BINARY_CHANNELS_CAPABILITY] : [])
+      ])
   })
   upgradeMonitors.set(environmentId, monitor)
   monitor.start()

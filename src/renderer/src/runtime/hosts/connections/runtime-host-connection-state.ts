@@ -72,7 +72,10 @@ export function isRuntimeHostKnownUnreachable(
   if (snapshot.transport === 'ready' || snapshot.verification === 'verified') {
     return false
   }
-  if (options?.alwaysOn && (options.now ?? Date.now()) - snapshot.checkedAt >= ALWAYS_ON_UNREACHABLE_STALE_MS) {
+  if (
+    options?.alwaysOn &&
+    (options.now ?? Date.now()) - snapshot.checkedAt >= ALWAYS_ON_UNREACHABLE_STALE_MS
+  ) {
     return false
   }
   return true

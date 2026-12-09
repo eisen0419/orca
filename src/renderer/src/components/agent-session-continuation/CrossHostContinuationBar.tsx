@@ -111,7 +111,7 @@ export function CrossHostContinuationBar({
     )
   }
 
-  const activeRemote = runtimeEnvironments.find((env) => !removedIds[env.id])
+  const activeRemote = runtimeEnvironments.find((env) => !removedIds?.has(env.id))
   if (!activeRemote) {
     return null
   }

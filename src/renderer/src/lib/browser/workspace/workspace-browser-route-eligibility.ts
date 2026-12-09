@@ -21,7 +21,7 @@ export function isExpectedRuntimeBrowserRoute(
   route: ReturnType<typeof resolveWorktreeOperationRoute>,
   workspaceId: string,
   expectedRuntimeEnvironmentId: string,
-  allowClientBrowserFallback = false
+  _allowClientBrowserFallback = false
 ): boolean {
   if (availability.state !== 'enabled' || workspaceId === FLOATING_TERMINAL_WORKTREE_ID || !route) {
     return false
@@ -32,9 +32,9 @@ export function isExpectedRuntimeBrowserRoute(
     ?.status?.capabilities
   if (
     environmentId !== expectedEnvironmentId ||
+    availability.provider === 'local-client' ||
     (!capabilities?.includes(BROWSER_SCREENCAST_RUNTIME_CAPABILITY) &&
-      !runtimeHostsPagesOnThisDesktop(state, expectedEnvironmentId) &&
-      !(allowClientBrowserFallback && availability.provider === 'local-client'))
+      !runtimeHostsPagesOnThisDesktop(state, expectedEnvironmentId))
   ) {
     return false
   }
@@ -45,39 +45,17 @@ export function isExpectedRuntimeBrowserRoute(
   )
 }
 
-// Why: a managed server reached over SSH has no browser of its own, so its links open on this
-// desktop: routed through that host when it is eligible for SSH routing, or browsing from this
-// device when allowSshDeviceBrowser is set (as new tabs do).
+// Paired runtime workspaces execute their browser strictly on the remote runtime host and never
+// open local desktop client-browser tabs, even when the runtime daemon was deployed over SSH.
 export function isSshDeploymentClientBrowserRoute(
-  state: AppState,
-  availability: ClientCreationActionAvailability,
-  route: ReturnType<typeof resolveWorktreeOperationRoute>,
-  workspaceId: string,
-  expectedRuntimeEnvironmentId: string,
-  allowSshDeviceBrowser = false
+  _state: AppState,
+  _availability: ClientCreationActionAvailability,
+  _route: ReturnType<typeof resolveWorktreeOperationRoute>,
+  _workspaceId: string,
+  _expectedRuntimeEnvironmentId: string,
+  _allowSshDeviceBrowser = false
 ): boolean {
-  if (
-    availability.state !== 'enabled' ||
-    availability.provider !== 'local-client' ||
-    workspaceId === FLOATING_TERMINAL_WORKTREE_ID ||
-    !route
-  ) {
-    return false
-  }
-  const expectedEnvironmentId = expectedRuntimeEnvironmentId.trim()
-  const host = parseExecutionHostId(route.executionHostId)
-  const eligibility = resolveSshWorkspaceBrowserRouteEligibility(
-    route.executionHostId,
-    state.settings,
-    state.runtimeEnvironments
-  )
-  return (
-    Boolean(expectedEnvironmentId) &&
-    route.runtimeEnvironmentId?.trim() === expectedEnvironmentId &&
-    host?.kind === 'runtime' &&
-    host.environmentId === expectedEnvironmentId &&
-    (eligibility?.eligible === true || (allowSshDeviceBrowser && eligibility !== null))
-  )
+  return false
 }
 
 export function canOpenWorkspaceBrowserTabOnRuntime(

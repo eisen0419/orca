@@ -79,6 +79,7 @@ export async function executeRewindCheckpointRestore(input: {
   const backupRoot = await resolveSameDeviceBackupRoot(row)
   let backup: RawWorkspaceBackup | null = null
   let memoryBackup: ClaudeAutoMemoryRollback | null = null
+  let memoryTouched = false
   try {
     if (input.claudeConfigDir && !row.wslDistro) {
       memoryBackup = await prepareClaudeAutoMemoryRollback({
@@ -94,6 +95,7 @@ export async function executeRewindCheckpointRestore(input: {
       throw new Error('checkpoint ref became unavailable during restore')
     }
     if (input.claudeConfigDir && !row.wslDistro) {
+      memoryTouched = true
       await restoreClaudeAutoMemoryCheckpoint({
         claudeConfigDir: input.claudeConfigDir,
         sessionId: input.sessionId,
@@ -101,6 +103,7 @@ export async function executeRewindCheckpointRestore(input: {
         cwd: row.cwd
       })
     }
+    await memoryBackup?.cleanup()
     await backup.cleanup()
     return { ok: true }
   } catch (error) {
@@ -115,9 +118,13 @@ export async function executeRewindCheckpointRestore(input: {
     })
     let rollbackIncomplete = false
     if (memoryBackup) {
-      const memoryRolledBack = await memoryBackup.rollback()
-      if (!memoryRolledBack) {
-        rollbackIncomplete = true
+      if (memoryTouched) {
+        const memoryRolledBack = await memoryBackup.rollback()
+        if (!memoryRolledBack) {
+          rollbackIncomplete = true
+        }
+      } else {
+        await memoryBackup.cleanup()
       }
     }
     if (backup) {

@@ -82,7 +82,8 @@ export function openSharedControlSocket(
       },
       onError: (ws, error) => {
         if (callbacks.getCurrentSocket() === ws) {
-          const cause = error.code === 'invalid_runtime_response' ? 'protocol_error' : 'socket_error'
+          const cause =
+            error.code === 'invalid_runtime_response' ? 'protocol_error' : 'socket_error'
           callbacks.onSocketClosed(error, cause)
         }
       },

@@ -17,7 +17,8 @@ import { resolveClaudeCommandAsync } from '../../../codex-cli/command'
 import { withoutInheritedClaudeConfigDir } from './claude-config-dir-pin'
 import {
   isIsolatedClaudeConfigDir,
-  sanitizeClaudeInheritedHostEnv
+  sanitizeClaudeInheritedHostEnv,
+  stripLeakedAmbientAuthOnIsolatedEnv
 } from '../../cross-host-hygiene/claude-clean-instance-hygiene'
 import { stripInheritedAgentSessionEnv } from '../../../../shared/agent-launch/startup/parent-agent-session-env'
 import { overlayEnvironmentVariables } from '../../../../shared/shell/launch/environment-overlay'
@@ -109,7 +110,11 @@ export function claudeChildEnv(
     { isolatedProfile }
   )
   stripInheritedAgentSessionEnv(inherited)
-  const env = decorateEnv(overlayEnvironmentVariables(inherited, sources.overlay, process.platform))
+  const env = stripLeakedAmbientAuthOnIsolatedEnv(
+    decorateEnv(overlayEnvironmentVariables(inherited, sources.overlay, process.platform)),
+    sources.inheritedEnv,
+    sources.overlay
+  )
   return runtimeOnPath
     ? withCliRuntimeOnPath(sources.command, env, { platform: process.platform })
     : env
@@ -127,7 +132,11 @@ export async function claudeChildEnvAsync(
     { isolatedProfile }
   )
   stripInheritedAgentSessionEnv(inherited)
-  const env = decorateEnv(overlayEnvironmentVariables(inherited, sources.overlay, process.platform))
+  const env = stripLeakedAmbientAuthOnIsolatedEnv(
+    decorateEnv(overlayEnvironmentVariables(inherited, sources.overlay, process.platform)),
+    sources.inheritedEnv,
+    sources.overlay
+  )
   return runtimeOnPath
     ? withCliRuntimeOnPathAsync(sources.command, env, {
         platform: process.platform,

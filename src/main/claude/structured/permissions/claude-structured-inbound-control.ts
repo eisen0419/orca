@@ -32,6 +32,7 @@ export type ClaudePermissionCallbackDeps = {
   fullAccessAt: (requestId: string) => boolean
   /** A read-only session has no chat to answer a prompt, so every request is refused at once. */
   readOnly?: ReadOnlySessionMode | null
+  workspaceCwd?: string
 }
 
 /** Questions and plan approval need the user's answer, not a permission; Full access never answers them. */
@@ -70,7 +71,7 @@ export function buildClaudePermissionCallbacks(deps: ClaudePermissionCallbackDep
     }
     const bashCommand = extractBashCommandFromToolInput(toolName, input)
     if (bashCommand) {
-      const rmVerdict = evaluateDangerousRmCommand(bashCommand, process.cwd())
+      const rmVerdict = evaluateDangerousRmCommand(bashCommand, deps.workspaceCwd ?? process.cwd())
       if (rmVerdict.blocked) {
         return Promise.resolve({
           behavior: 'deny',
@@ -137,7 +138,9 @@ type ClaudeExitHandler = NonNullable<ClaudeStreamJsonConnectionHandlers['onExit'
  *  never does, whatever Claude reports, and no other process's launch or reports carry over. */
 export function claudeLaunchPermissions(
   deps: Omit<ClaudePermissionCallbackDeps, 'fullAccessAt' | 'readOnly'>,
-  launch: Pick<ClaudeStructuredLaunch, 'options' | 'providerSessionId' | 'readOnly'>
+  launch: Pick<ClaudeStructuredLaunch, 'options' | 'providerSessionId' | 'readOnly'> & {
+    cwd?: string
+  }
 ): {
   handlers: Pick<
     ClaudeStreamJsonConnectionHandlers,
@@ -158,6 +161,7 @@ export function claudeLaunchPermissions(
   const callbacks = buildClaudePermissionCallbacks({
     ...deps,
     readOnly: launch.readOnly,
+    workspaceCwd: launch.cwd,
     fullAccessAt: (requestId) => (policy ?? live)?.allows(requestId) ?? false
   })
   return {

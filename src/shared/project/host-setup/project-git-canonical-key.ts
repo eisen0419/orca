@@ -1,7 +1,12 @@
 import type { Repo } from '../../repository/repo-types'
 
 export function normalizeGitCanonicalKey(value: string): string {
-  return value.trim().replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase()
+  return value
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '')
+    .toLowerCase()
 }
 
 export function deriveCanonicalKeyFromRemoteUrl(remoteUrl: string): string {

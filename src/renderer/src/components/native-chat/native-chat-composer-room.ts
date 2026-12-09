@@ -197,7 +197,7 @@ export function useNativeChatComposerMentions(
         completeMention(value, picked)
       }
     },
-      [botIdOf, drillPicker, drill, completeMention, room, ownRoom, botChatRoom, crossHostAgents]
+    [botIdOf, drillPicker, drill, completeMention, room, ownRoom, botChatRoom, crossHostAgents]
   )
 
   const chosen = useBotChatPillChecks(draft, chatPicker)

@@ -47,7 +47,11 @@ function pathLeafLower(filePath: string): string {
 }
 
 function normalizeCanonicalRepoKey(value: string | null | undefined): string | null {
-  const cleaned = value?.trim().replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').toLowerCase()
+  const cleaned = value
+    ?.trim()
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.git$/i, '')
+    .toLowerCase()
   return cleaned || null
 }
 
@@ -77,7 +81,9 @@ export function matchRemoteRepository(
     return null
   }
   return (
-    remoteRepos.find((repo) => !repo.hiddenAt && repo.displayName.trim().toLowerCase() === wantedName) ??
+    remoteRepos.find(
+      (repo) => !repo.hiddenAt && repo.displayName.trim().toLowerCase() === wantedName
+    ) ??
     remoteRepos.find((repo) => repo.displayName.trim().toLowerCase() === wantedName) ??
     null
   )

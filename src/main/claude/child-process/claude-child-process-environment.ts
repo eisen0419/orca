@@ -7,6 +7,10 @@ import {
   LEGACY_NATIVE_CHAT_VISUALS_DIR_ENV,
   NATIVE_CHAT_SCRATCH_DIR_ENV
 } from '../../native-chat/conversation-files/native-chat-visuals-delivery'
+import {
+  isIsolatedClaudeConfigDir,
+  sanitizeClaudeInheritedHostEnv
+} from '../cross-host-hygiene/claude-clean-instance-hygiene'
 
 function cloneProcessEnv(source: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {}
@@ -75,9 +79,16 @@ export function buildClaudeChildProcessEnv(
     )
   }
   stripInheritedAgentSessionEnv(env, { platform })
-  const configured = { ...env, ...configuredEnv }
-  for (const key of options.envToDelete ?? []) {
-    delete configured[key]
+  const targetConfigDir =
+    configuredEnv.CLAUDE_CONFIG_DIR ??
+    Object.entries(configuredEnv).find(([k]) => k.toUpperCase() === 'CLAUDE_CONFIG_DIR')?.[1] ??
+    env.CLAUDE_CONFIG_DIR
+  const sanitizedInherited = sanitizeClaudeInheritedHostEnv(env, {
+    isolatedProfile: isIsolatedClaudeConfigDir(targetConfigDir)
+  })
+  const configured = { ...sanitizedInherited, ...configuredEnv }
+  if (options.envToDelete && options.envToDelete.length > 0) {
+    stripEnvKeys(configured, options.envToDelete, platform)
   }
   return configured
 }

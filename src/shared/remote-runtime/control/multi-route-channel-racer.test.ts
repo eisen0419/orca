@@ -142,7 +142,10 @@ describe('multi-route endpoint ranking, 500ms LAN head-start racer, and seamless
     expect(dialed).toEqual(['ws://192.168.2.50:6768'])
     hooks
       .get('ws://192.168.2.50:6768')
-      ?.onClosed(new RemoteRuntimeClientError('remote_runtime_unavailable', 'ECONNREFUSED'), 'socket_error')
+      ?.onClosed(
+        new RemoteRuntimeClientError('remote_runtime_unavailable', 'ECONNREFUSED'),
+        'socket_error'
+      )
     // Tailscale dials at once without waiting 500ms!
     expect(dialed).toEqual(['ws://192.168.2.50:6768', 'ws://100.85.165.196:6768'])
   })

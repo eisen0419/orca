@@ -123,6 +123,8 @@ export function noteDiscoveredDirectEndpoints(
   }
   if (normalized.length > 0) {
     discoveredEndpointsByEnvironmentId.set(environmentId, normalized)
+  } else {
+    discoveredEndpointsByEnvironmentId.delete(environmentId)
   }
   return getDiscoveredDirectEndpoints(environmentId)
 }
@@ -145,9 +147,7 @@ export function noteActiveMultiRoute(
   }
 }
 
-export function getActiveMultiRoute(
-  environmentId: string
-): RankedCandidateConnection | undefined {
+export function getActiveMultiRoute(environmentId: string): RankedCandidateConnection | undefined {
   return activeRouteByEnvironmentId.get(environmentId)
 }
 
@@ -164,7 +164,7 @@ export function buildRankedCandidateConnections(
     ...primaryClass,
     isPrimary: true
   }
-  if (options?.connectionDependency === 'ssh-tunnel') {
+  if (options?.connectionDependency === 'ssh-tunnel' || primaryClass.tier === 'loopback') {
     return [primaryCandidate]
   }
   const seen = new Set<string>([normalizedPrimary])

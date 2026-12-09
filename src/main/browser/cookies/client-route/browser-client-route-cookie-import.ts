@@ -53,9 +53,10 @@ async function importIntoClientRoutePartition(
   target: ClientRouteCookieImportTarget,
   resolveSource: () => Promise<RouteCookieImportSource | BrowserCookieImportFailure>
 ): Promise<BrowserCookieImportResult | null> {
-  // Never export local desktop cookies or cookie files toward paired remote runtime environments.
+  // Never export local desktop cookies or cookie files toward paired remote runtime environments;
+  // returning null for profile-level imports delegates to the remote runtime's own local cookie store.
   if (!target.environmentId.startsWith('ssh:')) {
-    return browserCookieImportFailure('notAuthorized')
+    return target.browserPageId === undefined ? null : browserCookieImportFailure('notAuthorized')
   }
   const routeIdentity = getPairedRuntimeBrowserClientRouteIdentity(target.environmentId)
   if (!routeIdentity) {

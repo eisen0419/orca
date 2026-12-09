@@ -5,7 +5,6 @@ import { EMULATOR_SHARED_WORKSPACE_STREAM_CAPABILITY } from '../../../../../../s
 import { sharedBotHostFor } from '@/runtime/hosts/shared-bot-hosts/shared-bot-host-catalog'
 import { isPairedWebClientWindow } from '../../../../app-shell/chrome/desktop-window-chrome'
 import { runtimeEnvironmentIdOrLocalUnlessTwin } from '../../ownership/worktree-runtime-owner'
-import { getOrcadSshDeployment } from '../../../../../../shared/remote-runtime/host-catalog/runtime-environments'
 import type { PublicKnownRuntimeEnvironment } from '../../../../../../shared/remote-runtime/host-catalog/runtime-environments'
 import type { RuntimeStatus } from '../../../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import type { BrowserClientHostPlacementPreference } from '../../../../../../shared/browser/client-hosting/browser-client-host-placement'
@@ -121,10 +120,6 @@ function creationPolicyForRuntime(
   statuses: RuntimeStatuses
 ): ClientCreationActionPolicy {
   const runtimeStatus = runtimeEnvironmentId ? hostStatusOf(statuses, runtimeEnvironmentId) : null
-  const environment = runtimeEnvironmentId
-    ? state.runtimeEnvironments?.find((entry) => entry.id === runtimeEnvironmentId)
-    : undefined
-  const isSshDeployment = Boolean(environment && getOrcadSshDeployment(environment))
   const policy = resolveClientCreationActionPolicy({
     surface: isPairedWebClientWindow() ? 'paired-web' : 'electron',
     runtimeStatus,
@@ -136,8 +131,8 @@ function creationPolicyForRuntime(
       runtimeEnvironmentId !== null &&
       sharedBotHostFor({ kind: 'environment', environmentId: runtimeEnvironmentId }) !== null
   })
-  // Paired remote Orca runtimes never silently fall back to local desktop <webview> rendering.
-  if (runtimeEnvironmentId !== null && !isSshDeployment && !isPairedWebClientWindow()) {
+  // Paired remote Orca runtimes (including SSH-deployed runtimes) never fall back to local desktop <webview> rendering.
+  if (runtimeEnvironmentId !== null && !isPairedWebClientWindow()) {
     const canStream =
       runtimeStatus === null ||
       runtimeStatus.capabilities?.includes(BROWSER_SCREENCAST_RUNTIME_CAPABILITY) === true
@@ -171,18 +166,11 @@ export type RuntimeBrowserHostingState = {
 
 /** Host orcad browser pages on this desktop through runtime tunnels; managed SSH deployments retain the SSH browser route. */
 export function runtimeHostsPagesOnThisDesktop(
-  state: RuntimeBrowserHostingState,
-  runtimeEnvironmentId: string,
+  _state: RuntimeBrowserHostingState,
+  _runtimeEnvironmentId: string,
   _statuses: RuntimeBrowserHostingStatuses = readAppRuntimeStatuses(),
   _preference?: BrowserClientHostPlacementPreference
 ): boolean {
-  if (isPairedWebClientWindow()) {
-    return false
-  }
-  const environment = state.runtimeEnvironments?.find((entry) => entry.id === runtimeEnvironmentId)
-  if (environment && getOrcadSshDeployment(environment)) {
-    return false
-  }
   // Paired remote hosts always render browser pages server-side to isolate local device fingerprints.
   return false
 }

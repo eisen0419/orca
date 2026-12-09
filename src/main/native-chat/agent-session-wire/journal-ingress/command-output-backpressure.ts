@@ -106,9 +106,12 @@ export class CommandOutputBackpressureHub {
     if (isText) {
       return readTextWithin(key, maxLength)
     }
-    if (isCommand && this.isFlooding(key)) {
-      const snap = readFullSnapshot(key)
-      return snap ? this.formatLivePreview(snap, maxLength) : undefined
+    if (isCommand) {
+      if (this.isFlooding(key)) {
+        const snap = readFullSnapshot(key)
+        return snap ? this.formatLivePreview(snap, maxLength) : undefined
+      }
+      return readTextWithin(key, maxLength)
     }
     return undefined
   }
@@ -121,7 +124,7 @@ export class CommandOutputBackpressureHub {
     }
     let start = text.length - limit
     const code = text.charCodeAt(start)
-    if (code >= 0xdc00 && code <= 0xdfff && start + 1 < text.length) {
+    if (code >= 0xdc00 && code <= 0xdfff && start < text.length) {
       start += 1
     }
     const omittedKb = Math.max(1, Math.round(start / 1024))

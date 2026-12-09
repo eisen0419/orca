@@ -71,14 +71,33 @@ function openDirectRuntimeChannel(
   let phase: 'awaiting_ready' | 'awaiting_authenticated' | 'ready' = 'awaiting_ready'
   let socket: RemoteRuntimeWebSocket | null = null
   let ended = false
+  let closedSocket = false
+  const closeSocketOnce = (): void => {
+    if (closedSocket) {
+      return
+    }
+    closedSocket = true
+    const active = socket
+    socket = null
+    if (active) {
+      active.cleanup()
+      try {
+        active.ws.close()
+      } catch {
+        // Best-effort socket teardown.
+      }
+    }
+  }
   const end: AuthenticatedRuntimeChannelEvents['onClosed'] = (error, cause, close) => {
     if (!ended) {
       ended = true
       events.onClosed(error, cause, close)
     }
   }
-  const protocolError = (error: ReturnType<typeof toRemoteRuntimeClientError>): void =>
+  const protocolError = (error: ReturnType<typeof toRemoteRuntimeClientError>): void => {
+    closeSocketOnce()
     end(error, 'protocol_error')
+  }
 
   const onFrame = (frame: RemoteRuntimeSealedFrame): void => {
     const current = socket
@@ -145,7 +164,7 @@ function openDirectRuntimeChannel(
     return opened
   }
   socket = opened.socket
-  const { ws, handshake, cleanup } = opened.socket
+  const { ws, handshake } = opened.socket
   const send = (frame: () => string | Uint8Array): boolean => {
     if (ended || ws.readyState !== 1) {
       return false
@@ -164,12 +183,7 @@ function openDirectRuntimeChannel(
     sendBinary: (plaintext) => send(() => handshake.channel.sealBinary(plaintext)),
     close: () => {
       ended = true
-      try {
-        cleanup()
-        ws.close()
-      } catch {
-        // Best-effort close of the control socket.
-      }
+      closeSocketOnce()
     }
   }
   return { ok: true, channel }

@@ -108,12 +108,8 @@ export class StructuredAgentSessionLiveTextRows {
       budget -= text.length
       const shown = this.shown.get(key)
       const stream = this.streamOf?.(key)
-      // The same row again: the same live stream unchanged in length, or (without one) the same text.
-      if (
-        shown?.placement === placement &&
-        shown.length === text.length &&
-        ((stream !== undefined && shown.stream === stream) || shown.text === text)
-      ) {
+      // The same row again: equal length and equal text content.
+      if (shown?.placement === placement && shown.length === text.length && shown.text === text) {
         items.push(shown.item)
         continue
       }
@@ -121,7 +117,13 @@ export class StructuredAgentSessionLiveTextRows {
       if (body) {
         const item = { ...placement.row, body }
         appendOnlyRows.add(item)
-        if (shown?.placement === placement && stream !== undefined && shown.stream === stream) {
+        if (
+          shown?.placement === placement &&
+          stream !== undefined &&
+          shown.stream === stream &&
+          text.length > shown.length &&
+          text.startsWith(shown.text)
+        ) {
           // The same append-only stream read longer: it extends the last read without a scan.
           noteKnownReplyTextGrowth(item, text, shown.item, shown.text)
         } else {

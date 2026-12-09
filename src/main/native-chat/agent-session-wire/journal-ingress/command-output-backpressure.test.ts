@@ -53,9 +53,10 @@ describe('CommandOutputBackpressureHub', () => {
     expect(hub.shouldSuppressRunningCheckpoint('cmd-1', bigLength, true)).toBe(false)
 
     // Tail preview caps output to <= 16KB + omission header
-    const floodText = Array.from({ length: 2_000 }, (_, i) => `line-${i}: compiler output payload`).join(
-      '\n'
-    )
+    const floodText = Array.from(
+      { length: 2_000 },
+      (_, i) => `line-${i}: compiler output payload`
+    ).join('\n')
     const preview = hub.formatLivePreview(floodText)
     expect(preview).toContain('KB omitted during live output flood')
     expect(preview).toContain('line-1999: compiler output payload')

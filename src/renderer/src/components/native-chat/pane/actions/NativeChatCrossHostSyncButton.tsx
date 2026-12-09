@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { ArrowDownToLine, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { parseExecutionHostId, type ExecutionHostId } from '../../../../../../shared/execution-host/execution-host'
+import {
+  parseExecutionHostId,
+  type ExecutionHostId
+} from '../../../../../../shared/execution-host/execution-host'
 import { useAppStore } from '@/store'
 import { syncRemoteWorkspaceToLocal } from '@/lib/agent-session/launch/cross-host/sync-cross-host-workspace'
 
@@ -49,9 +52,11 @@ export function NativeChatCrossHostSyncButton({
               remoteEnvironmentId,
               remoteEnvironmentName: hostName,
               remoteWorktreeId: worktreeId
-            }).finally(() => {
-              setSyncing(false)
             })
+              .catch(() => undefined)
+              .finally(() => {
+                setSyncing(false)
+              })
           }}
         >
           {syncing ? (

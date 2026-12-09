@@ -43,12 +43,19 @@ export function openAppHttpLink(
   }
   const state = appStateAccessor?.()
   const hostWorktreeId = options.worktreeId || state?.activeWorktreeId
+  const sourceOwner =
+    state && hostWorktreeId
+      ? resolveNativeChatHttpLinkSourceOwner(state, hostWorktreeId)
+      : LOCAL_OWNER
   const host = state && hostWorktreeId ? resolveBrowserHost(state, hostWorktreeId) : null
-  // Links owned by a paired remote runtime never escape to this desktop's system browser.
-  if (host?.owner.kind === 'runtime') {
+  // Links owned by a paired remote runtime never escape to this desktop's system browser, even if remote streaming is unavailable.
+  if (sourceOwner.kind === 'runtime') {
+    if (!host) {
+      return 'none'
+    }
     return openOwnedHttpLink(url, {
       worktreeId: host.worktreeId,
-      sourceOwner: host.owner,
+      sourceOwner,
       allowRemoteInApp: true,
       forceInApp: true
     })
@@ -103,12 +110,26 @@ export function openAppHttpLinkFromAnchor(
   worktreeId?: string | null
 ): void {
   const anchor = event.currentTarget
+  if (!/^https?:$/.test(anchor.protocol)) {
+    return
+  }
+  const state = appStateAccessor?.()
+  const hostWorktreeId = worktreeId || state?.activeWorktreeId
+  const sourceOwner =
+    state && hostWorktreeId
+      ? resolveNativeChatHttpLinkSourceOwner(state, hostWorktreeId)
+      : LOCAL_OWNER
+  if (sourceOwner.kind === 'runtime') {
+    // Never leave an <a target="_blank"> click (including Cmd/Ctrl/Shift/Alt) in a remote runtime workspace
+    // to Chromium's default window.open -> Electron setWindowOpenHandler -> local shell.openExternal.
+    event.preventDefault()
+    if (event.button === 0 && !event.altKey) {
+      openAppHttpLink(anchor.href, { worktreeId, event })
+    }
+    return
+  }
   const plainClick = !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-  if (
-    event.button !== 0 ||
-    !/^https?:$/.test(anchor.protocol) ||
-    !(plainClick || isEscapeModifierClick(event))
-  ) {
+  if (event.button !== 0 || !(plainClick || isEscapeModifierClick(event))) {
     return
   }
   event.preventDefault()

@@ -13,17 +13,15 @@ import { CommandOutputBackpressureHub } from '../../../native-chat/agent-session
 import { CodexItemStreamRetention } from './codex-item-stream-retention'
 import { bindCodexCheckpointLiveText, seedCodexKeptStreamText } from './codex-kept-item-stream-text'
 import { appendCodexItemAndPublish } from '../journal/codex-structured-journal-sink'
-import { codexJournalItem } from './codex-structured-item-translation'
 import { codexRunningStreamBody, codexShowsLiveText } from './codex-streamed-item-body'
 import {
   CodexPendingPatchStore,
   codexStructuredItemKey,
-  MAX_CODEX_ITEM_STREAM_PENDING_PATCH_BYTES,
   codexItemStreamState
 } from './codex-structured-item-stream-bounds'
 import {
   CODEX_ITEM_STREAM_TYPES,
-  codexPatchChangeBytes,
+  handleCodexPatchUpdatedStreamEvent,
   PATCH_UPDATED_METHOD,
   readCodexItemStreamRecord,
   readCodexItemStreamString,
@@ -57,15 +55,12 @@ export function createCodexStructuredItemStreams(
   const pendingPatches = new CodexPendingPatchStore()
 
   const forgetState = (key: string): void => {
-    cmdHub.forget(key)
-    live.forget(key)
-    coalescer.forget(key)
-    tracker.forget(key)
-    states.forget(key)
-    pendingCheckpoints.delete(key)
-    heldUntilEnd.delete(key)
-    producers.delete(key)
-    pendingPatches.delete(key)
+    for (const target of [cmdHub, live, coalescer, tracker, states]) {
+      target.forget(key)
+    }
+    for (const mapOrSet of [pendingCheckpoints, heldUntilEnd, producers, pendingPatches]) {
+      mapOrSet.delete(key)
+    }
   }
 
   const trimStates = (): void => {
@@ -83,18 +78,18 @@ export function createCodexStructuredItemStreams(
     }
   }
 
+  const isText = (key: string): boolean => codexShowsLiveText(states.get(key)?.item)
+  const isCmd = (key: string): boolean => states.get(key)?.item.type === 'commandExecution'
   const append = (key: string, state: CodexItemStreamState, text: string): boolean => {
     const body = codexRunningStreamBody(state.item, text)
     const observed = state.startedAt === undefined ? {} : { observedAt: state.startedAt }
-    const committed = codexShowsLiveText(state.item) ? live.committed(key) : undefined
+    const committed = isText(key) || isCmd(key) ? live.committed(key) : undefined
     const options = { ...attributionOf(key), ...observed }
     return (
       !body ||
       appendCodexItemAndPublish(deps.sink, state.identity, body, options, committed).accepted
     )
   }
-  const isText = (key: string): boolean => codexShowsLiveText(states.get(key)?.item)
-  const isCmd = (key: string): boolean => states.get(key)?.item.type === 'commandExecution'
   const cmdHub = new CommandOutputBackpressureHub({
     now: deps.now ?? Date.now,
     schedule: deps.schedule ?? defaultStreamedTextCheckpointSchedule,
@@ -122,7 +117,10 @@ export function createCodexStructuredItemStreams(
   })
 
   const persist = (key: string, text: string, force: boolean): boolean => {
-    if (suppressSave(key, text.length, force) || (!force && !tracker.shouldPersist(key, text.length, maxDirtyAge(key)))) {
+    if (
+      suppressSave(key, text.length, force) ||
+      (!force && !tracker.shouldPersist(key, text.length, maxDirtyAge(key)))
+    ) {
       return true
     }
     const state = states.get(key)
@@ -164,21 +162,34 @@ export function createCodexStructuredItemStreams(
   const releaseLiveText = bindCodexCheckpointLiveText(deps.sink, coalescer, tracker.lengths, () =>
     flush()
   )
+  const liveText = (key: string, max: number): string | undefined =>
+    cmdHub.resolveLiveText(
+      key,
+      isText(key),
+      isCmd(key),
+      max,
+      coalescer.textWithin,
+      (k) => coalescer.snapshot(k)?.text
+    )
   const live = new StructuredAgentSessionLiveTextRows(
     deps.sink,
-    (key, max) =>
-      cmdHub.resolveLiveText(key, isText(key), isCmd(key), max, coalescer.textWithin, (k) => coalescer.snapshot(k)?.text),
+    liveText,
     (key, text) => codexRunningStreamBody(states.get(key)?.item, text),
-    coalescer.streamOf
+    (key) => (isCmd(key) ? undefined : coalescer.streamOf(key))
   )
 
-  const ensureState = (threadId: string, itemId: string, type: string, params: unknown): CodexItemStreamState => {
-    const key = codexStructuredItemKey(threadId, itemId)
+  const ensureState = (
+    threadId: string,
+    id: string,
+    type: string,
+    params: unknown
+  ): CodexItemStreamState => {
+    const key = codexStructuredItemKey(threadId, id)
     const existing = states.get(key)
     if (existing) {
       return existing
     }
-    const item = { type, id: itemId }
+    const item = { type, id }
     const turnId = deps.turnIdFor(threadId, params)
     const state = { item, identity: deps.identityFor(threadId, turnId, item) }
     states.retain(key, state)
@@ -192,12 +203,17 @@ export function createCodexStructuredItemStreams(
     if (!pending) {
       return { accepted: true }
     }
-    const admission = appendCodexItemAndPublish(deps.sink, pending.identity, pending.body, attributionOf(key))
-    if (!admission.accepted) {
-      return admission
+    const admission = appendCodexItemAndPublish(
+      deps.sink,
+      pending.identity,
+      pending.body,
+      attributionOf(key)
+    )
+    if (admission.accepted) {
+      pendingPatches.delete(key)
+      return { accepted: true }
     }
-    pendingPatches.delete(key)
-    return { accepted: true }
+    return admission
   }
 
   const flush = (threadId?: string): boolean => {
@@ -220,7 +236,10 @@ export function createCodexStructuredItemStreams(
     return flushed
   }
 
-  const ADMITTED: CodexStructuredItemStreamHandleResult = { handled: true, admission: { accepted: true } }
+  const ADMITTED: CodexStructuredItemStreamHandleResult = {
+    handled: true,
+    admission: { accepted: true }
+  }
   const BACKPRESSURED: CodexStructuredItemStreamHandleResult = {
     handled: true,
     admission: { accepted: false, reason: 'backpressure' }
@@ -244,31 +263,16 @@ export function createCodexStructuredItemStreams(
       const paramsRecord = readCodexItemStreamRecord(params)
       const itemId = readCodexItemStreamString(paramsRecord, 'itemId')
       if (method === PATCH_UPDATED_METHOD) {
-        if (!itemId || !Array.isArray(paramsRecord.changes)) {
-          return ADMITTED
-        }
-        if (
-          codexPatchChangeBytes(paramsRecord.changes) > MAX_CODEX_ITEM_STREAM_PENDING_PATCH_BYTES
-        ) {
-          return BACKPRESSURED
-        }
-        const key = codexStructuredItemKey(threadId, itemId)
-        const streamFlushed = coalescer.flush(key)
-        const state = ensureState(threadId, itemId, 'fileChange', params)
-        state.item = { ...state.item, changes: paramsRecord.changes }
-        const translated = codexJournalItem(state.item)
-        if (translated.body) {
-          if (!pendingPatches.put(key, { identity: state.identity, body: translated.body })) {
-            return BACKPRESSURED
-          }
-          if (streamFlushed) {
-            const admission = flushPatch(key)
-            if (!admission.accepted) {
-              return { handled: true, admission }
-            }
-          }
-        }
-        return ADMITTED
+        return handleCodexPatchUpdatedStreamEvent({
+          threadId,
+          itemId,
+          params,
+          paramsRecord,
+          flushStream: (key) => coalescer.flush(key),
+          ensureState,
+          pendingPatches,
+          flushPatch
+        })
       }
       if (method === TERMINAL_INTERACTION_METHOD) {
         return ADMITTED
@@ -297,21 +301,19 @@ export function createCodexStructuredItemStreams(
     },
     seedText: (threadId, itemId, text) => {
       const key = codexStructuredItemKey(threadId, itemId)
-      seedCodexKeptStreamText(key, text, states.get(key) !== undefined, coalescer, tracker.lengths, heldUntilEnd)
+      const active = states.get(key) !== undefined
+      seedCodexKeptStreamText(key, text, active, coalescer, tracker.lengths, heldUntilEnd)
     },
     forget: (threadId, itemId) => forgetState(codexStructuredItemKey(threadId, itemId)),
     flush,
     dispose: () => {
       releaseLiveText?.()
-      cmdHub.dispose()
-      live.dispose()
-      coalescer.dispose()
-      tracker.dispose()
-      states.clear()
-      pendingCheckpoints.clear()
-      heldUntilEnd.clear()
-      producers.clear()
-      pendingPatches.clear()
+      for (const target of [cmdHub, live, coalescer, tracker]) {
+        target.dispose()
+      }
+      for (const store of [states, pendingCheckpoints, heldUntilEnd, producers, pendingPatches]) {
+        store.clear()
+      }
     },
     snapshot: (threadId, itemId) => coalescer.snapshot(codexStructuredItemKey(threadId, itemId))
   }

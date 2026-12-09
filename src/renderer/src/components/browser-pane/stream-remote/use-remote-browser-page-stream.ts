@@ -153,9 +153,7 @@ export function useRemoteBrowserPageStream({
         if (next) {
           return rememberRemoteViewportSize(next)
         }
-        await new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => resolve())
-        })
+        await new Promise<void>((r) => window.requestAnimationFrame(() => r()))
       }
       return readRemoteViewportSize()
     }, [readCurrentRemoteViewportSize, readRemoteViewportSize, rememberRemoteViewportSize])
@@ -260,7 +258,15 @@ export function useRemoteBrowserPageStream({
       losslessSettleRef.current.cancel()
       decodePacerRef.current.enqueue(token, bytes)
     },
-    [commitDecodedFrame, getCssViewportSync, imageRef, lifecycle, losslessSettleRef, pendingFrameDecodeRef, setPaneBusy]
+    [
+      commitDecodedFrame,
+      getCssViewportSync,
+      imageRef,
+      lifecycle,
+      losslessSettleRef,
+      pendingFrameDecodeRef,
+      setPaneBusy
+    ]
   )
 
   const clearStreamFrameWithQueue = useCallback((): void => {
@@ -280,10 +286,9 @@ export function useRemoteBrowserPageStream({
       waitForViewportSize: waitForRemoteViewportSize,
       syncViewport: syncRemoteViewport
     }
-  }, [applyTabInfo, clearStreamFrameWithQueue, closeMissingRemotePage, streamBridgeRef, syncRemoteViewport, updateStreamFrame, waitForRemoteViewportSize])
+  })
 
   const reconnectRemoteStream = useCallback((): void => {
-    // open() owns status; re-running its effect also recovers failed initial creation when no stream exists to resume.
     setPaneNotice(null)
     setReopenNonce((nonce) => nonce + 1)
   }, [setPaneNotice])

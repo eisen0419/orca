@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { isAbsolute, posix } from 'node:path'
+import { lstat } from 'node:fs/promises'
+import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -12,9 +13,75 @@ export type GitStatusChange = {
   path: string
   deleted: boolean
   staged?: boolean
+  untracked?: boolean
 }
 
-export function normalizeGitRemoteCanonicalKey(remoteUrl: string | null | undefined): string | null {
+export function sanitizeGitRemoteUrl(remoteUrl: string | null | undefined): string | null {
+  const trimmed = remoteUrl?.trim()
+  if (!trimmed) {
+    return null
+  }
+  if (!trimmed.includes('://')) {
+    const withoutQuery = trimmed.split(/[?#]/)[0] ?? trimmed
+    const scpWithPass = /^([^@:/]+):([^@]+)@([^@:/]+:[^@]+)$/.exec(withoutQuery)
+    if (scpWithPass) {
+      return `${scpWithPass[1]}@${scpWithPass[3]}`
+    }
+    return /^[^@:/]+@[^@:/]+:[^@]+$/.test(withoutQuery) || !withoutQuery.includes('@')
+      ? withoutQuery
+      : null
+  }
+  try {
+    const parsed = new URL(trimmed)
+    const isSshScheme = parsed.protocol === 'ssh:' || parsed.protocol === 'git+ssh:'
+    let mutated = false
+    if (!isSshScheme && parsed.username) {
+      parsed.username = ''
+      mutated = true
+    }
+    if (parsed.password) {
+      parsed.password = ''
+      mutated = true
+    }
+    if (parsed.search) {
+      parsed.search = ''
+      mutated = true
+    }
+    if (parsed.hash) {
+      parsed.hash = ''
+      mutated = true
+    }
+    return mutated ? parsed.toString() : trimmed
+  } catch {
+    return null
+  }
+}
+
+export async function assertSafeWorktreePathNoSymlinks(
+  worktreePath: string,
+  safeRelativePath: string
+): Promise<string> {
+  const root = resolve(worktreePath)
+  const targetFile = resolve(root, safeRelativePath)
+  const rel = relative(root, targetFile)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`Refusing out-of-worktree path: ${safeRelativePath}`)
+  }
+  const parts = safeRelativePath.split('/').filter(Boolean)
+  let cur = root
+  for (let i = 0; i < parts.length; i += 1) {
+    cur = join(cur, parts[i]!)
+    const st = await lstat(cur).catch(() => null)
+    if (st?.isSymbolicLink()) {
+      throw new Error(`Refusing symlink traversal inside worktree: ${safeRelativePath}`)
+    }
+  }
+  return targetFile
+}
+
+export function normalizeGitRemoteCanonicalKey(
+  remoteUrl: string | null | undefined
+): string | null {
   const trimmed = remoteUrl?.trim()
   if (!trimmed) {
     return null
@@ -113,7 +180,8 @@ export function parsePorcelainStatusZ(raw: string): GitStatusChange[] {
       i += 1
     }
     const deleted = xy[0] === 'D' || xy[1] === 'D'
-    changes.push({ path: entryPath, deleted, staged })
+    const untracked = xy === '??'
+    changes.push({ path: entryPath, deleted, staged, untracked })
   }
   return changes
 }

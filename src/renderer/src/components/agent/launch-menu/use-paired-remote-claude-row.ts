@@ -35,7 +35,10 @@ function subscribeProbeCache(listener: () => void): () => void {
   }
 }
 
-async function probeEnvironmentHasClaude(environmentId: string, cacheKey: string): Promise<boolean> {
+async function probeEnvironmentHasClaude(
+  environmentId: string,
+  cacheKey: string
+): Promise<boolean> {
   const existingInflight = inflightProbes.get(cacheKey)
   if (existingInflight) {
     return existingInflight
@@ -132,7 +135,8 @@ export function useRowsWithPairedRemoteClaude(
   shouldAcquireForLocalWorkspace: boolean
 ): NewTabAgentMenuRow[] {
   const hasLocalReadyClaude = baseRows.some(
-    (row) => row.agent === 'claude' && row.kind !== 'chat-unavailable' && !('setup' in row && row.setup)
+    (row) =>
+      row.agent === 'claude' && row.kind !== 'chat-unavailable' && !('setup' in row && row.setup)
   )
   const pairedRow = usePairedRemoteClaudeRow(shouldAcquireForLocalWorkspace && !hasLocalReadyClaude)
   return pairedRow ? [pairedRow, ...baseRows.filter((row) => row.agent !== 'claude')] : baseRows
@@ -212,10 +216,7 @@ export function usePairedRemoteClaudeRow(enabled: boolean): NewTabAgentMenuRow |
       const knownStructured = readHostStructuredAgentsForRuntime(runtimeHostId, null)
       const cacheKey = `${env.id}:${env.revision}`
       const cached = probeCache.get(cacheKey)
-      if (
-        cached?.hasClaude ||
-        knownStructured?.some((entry) => entry.agent === 'claude')
-      ) {
+      if (cached?.hasClaude || knownStructured?.some((entry) => entry.agent === 'claude')) {
         return {
           kind: 'chat',
           agent: 'claude',

@@ -47,7 +47,8 @@ import {
 
 import {
   isSameClaudeContinuationGroup,
-  resolveIsolatedClaudeSettingSources
+  resolveIsolatedClaudeSettingSources,
+  stripLeakedAmbientAuthOnIsolatedEnv
 } from '../../cross-host-hygiene/claude-clean-instance-hygiene'
 import type {
   ClaudeStructuredInvocation,
@@ -237,8 +238,17 @@ export function claudeStructuredLaunchPart(
       followDesktopSelection
     )
     const launchHome = accountRecipe.home
+    const sanitizedBaseEnv = stripLeakedAmbientAuthOnIsolatedEnv(
+      { ...baseEnv },
+      sources.inheritedEnv,
+      sources.overlay,
+      launchHome
+    )
     // Read the config of the account directory the spawn pins, as session acquisition does.
-    const launchEnv = { ...baseEnv, ...claudeConfigDirEnvPatch(launchHome, { env: baseEnv }) }
+    const launchEnv = {
+      ...sanitizedBaseEnv,
+      ...claudeConfigDirEnvPatch(launchHome, { env: sanitizedBaseEnv })
+    }
     const chromeArgs = await claudeInChromeDefaultArgs(launchEnv, [...prefixArgs, ...launchArgs])
     const resumesTranscript = resumedWithoutRouter ?? (await resumes(launchHome))
     if (fork?.throughEntryId && !resumesTranscript) {
@@ -299,7 +309,7 @@ export function claudeStructuredLaunchPart(
           ? { forkedFromKey: agentSessionProviderHandleKey(head) }
           : {})
       },
-      env: withSessionMcpToolsEnv(baseEnv, delivered),
+      env: withSessionMcpToolsEnv(sanitizedBaseEnv, delivered),
       inheritedEnvToDelete: refused.envToDelete,
       // The agent runtime follows Orca's CLI directory on PATH so another orca cannot shadow it.
       cliRuntimeCommand: command

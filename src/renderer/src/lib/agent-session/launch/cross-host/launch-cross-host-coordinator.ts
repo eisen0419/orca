@@ -91,8 +91,7 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
     const localRepo = initialState.repos.find((repo) =>
       repoMatchesHostIdentity(repo, snapshot.repoId, LOCAL_EXECUTION_HOST_ID)
     )
-    const canonicalKey =
-      snapshot.canonicalKey ?? localRepo?.gitRemoteIdentity?.canonicalKey ?? null
+    const canonicalKey = snapshot.canonicalKey ?? localRepo?.gitRemoteIdentity?.canonicalKey ?? null
     const remoteUrl = snapshot.remoteUrl ?? localRepo?.gitRemoteIdentity?.remoteUrl ?? null
     const repoDisplayName = localRepo?.displayName || snapshot.repoDisplayName
 
@@ -278,7 +277,11 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       ...(args.launchSource !== undefined ? { launchSource: args.launchSource } : {})
     })
 
-    if (launchResult && !('refused' in launchResult) && launchResult.surface.kind === 'local-chat') {
+    if (
+      launchResult &&
+      !('refused' in launchResult) &&
+      launchResult.surface.kind === 'local-chat'
+    ) {
       const tabId = launchResult.surface.tabId
       if (args.onFocusChat) {
         args.onFocusChat(tabId)

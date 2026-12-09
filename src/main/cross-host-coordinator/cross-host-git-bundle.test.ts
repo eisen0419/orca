@@ -174,4 +174,38 @@ describe('cross-host-git-bundle', () => {
       })
     ).rejects.toThrow(/diverged/i)
   })
+
+  it('purges staged secret files from the bundle index and strips credentials from remoteUrl', async () => {
+    const sourceDir = await makeTempDir('orca-staged-secret-src-')
+    await git(sourceDir, ['init', '-b', 'main'])
+    await git(sourceDir, ['config', 'user.name', 'Test User'])
+    await git(sourceDir, ['config', 'user.email', 'test@orca.local'])
+    await git(sourceDir, [
+      'remote',
+      'add',
+      'origin',
+      'https://user:ghp_super_secret_token@github.com/eisen0419/orca.git'
+    ])
+    await writeFile(join(sourceDir, 'safe.ts'), 'export const safe = 1\n')
+    await git(sourceDir, ['add', 'safe.ts'])
+    await git(sourceDir, ['commit', '-m', 'base'])
+
+    // Accidentally stage a secret .env file into the git index alongside a normal staged file
+    await writeFile(join(sourceDir, '.env.production'), 'API_SECRET=leak-me-not\n')
+    await writeFile(join(sourceDir, 'feature.ts'), 'export const feat = 2\n')
+    await git(sourceDir, ['add', '.env.production', 'feature.ts'])
+
+    const snapshot = await createCrossHostGitSnapshot(sourceDir)
+    expect(snapshot.remoteUrl).toBe('https://github.com/eisen0419/orca.git')
+    expect(snapshot.remoteUrl).not.toContain('ghp_super_secret_token')
+    expect(snapshot.skippedSecrets).toContain('.env.production')
+
+    const targetDir = await makeTempDir('orca-staged-secret-dst-')
+    await git(targetDir, ['init', '-b', 'main'])
+    await applyCrossHostGitSnapshot(targetDir, snapshot)
+
+    expect(await readFile(join(targetDir, 'feature.ts'), 'utf8')).toBe('export const feat = 2\n')
+    await expect(stat(join(targetDir, '.env.production'))).rejects.toThrow()
+    expect(await git(targetDir, ['ls-files'])).not.toContain('.env.production')
+  })
 })

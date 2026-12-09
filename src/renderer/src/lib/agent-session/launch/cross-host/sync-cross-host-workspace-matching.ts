@@ -26,7 +26,11 @@ export function resolvePairedLocalWorktreeForRemote(
   state: Pick<AppState, 'repos' | 'worktreesByRepo'>,
   remoteEnvironmentId: string,
   remoteWorktreeId: string
-): { localWorktreeId: string; localWorktreeDisplayName: string; localRepoDisplayName: string } | null {
+): {
+  localWorktreeId: string
+  localWorktreeDisplayName: string
+  localRepoDisplayName: string
+} | null {
   const remoteHostId = `runtime:${remoteEnvironmentId}`
   let remoteRepo: (typeof state.repos)[number] | undefined
   let remoteWorktree: (typeof state.worktreesByRepo)[string][number] | undefined

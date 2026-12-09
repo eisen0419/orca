@@ -3,12 +3,16 @@ import type {
   AuthenticatedRuntimeChannelEvents,
   AuthenticatedRuntimeChannelOpener
 } from './remote-runtime-authenticated-channel'
+import { openPreparedSharedControlChannel } from './remote-runtime-shared-control-open'
+import { rejectSharedControlReadyWaiters } from './remote-runtime-shared-control-state'
 import { readSharedControlChannelFrame } from './remote-runtime-shared-control-frame-dispatch'
 import type { SharedControlBinaryChannels } from './remote-runtime-shared-control-binary-channels'
 import type { SharedControlRetiredRequestIds } from '../requests/remote-runtime-shared-control-retired-request-ids'
 import type {
+  RemoteRuntimeSharedControlConnectionOptions,
   SharedControlLogicalSubscription,
   SharedControlPendingRequest,
+  SharedControlReadyWaiter,
   SharedControlSocketClosed
 } from './remote-runtime-shared-control-types'
 
@@ -75,7 +79,10 @@ export function canHotSwapReadySharedControl(input: {
     return false
   }
   for (const sub of input.subscriptions.values()) {
-    if (!sub.closed && sub.binaryChannel !== undefined) {
+    if (
+      !sub.closed &&
+      (sub.binaryChannel !== undefined || sub.awaitingResubscribe || sub.closeAfterReady)
+    ) {
       return false
     }
   }
@@ -139,6 +146,47 @@ export function executeSharedControlChannelHotSwap(input: {
     candidate = opened.channel
     if (settled) {
       candidate.close()
+    }
+  })
+}
+
+export function dialSharedControlChannelGeneration(
+  options: RemoteRuntimeSharedControlConnectionOptions,
+  _generation: number,
+  readyWaiters: SharedControlReadyWaiter[],
+  opener: AuthenticatedRuntimeChannelOpener,
+  events: AuthenticatedRuntimeChannelEvents,
+  hooks: {
+    isCurrent: () => boolean
+    isClosed: () => boolean
+    clearOpening: () => void
+    hasSubs: () => boolean
+    onAccepted: (channel: AuthenticatedRuntimeChannel) => void
+    onFailedOpen: (
+      error: Extract<ReturnType<AuthenticatedRuntimeChannelOpener>, { ok: false }>['error']
+    ) => void
+  }
+): void {
+  const demand = readyWaiters.length > 0
+  void openPreparedSharedControlChannel(options, {
+    current: () => hooks.isCurrent() && !hooks.isClosed(),
+    prepared: hooks.clearOpening,
+    hasDemand: () => !demand || readyWaiters.length > 0 || hooks.hasSubs(),
+    refuse: (err) => rejectSharedControlReadyWaiters(readyWaiters, err),
+    opener,
+    events,
+    accept: (opened) => {
+      if (!opened.ok) {
+        hooks.onFailedOpen(opened.error)
+        return
+      }
+      hooks.onAccepted(opened.channel)
+    }
+  }).catch((error: unknown) => {
+    if (hooks.isCurrent()) {
+      hooks.clearOpening()
+      const err = error instanceof Error ? error : new Error(String(error))
+      rejectSharedControlReadyWaiters(readyWaiters, err)
     }
   })
 }

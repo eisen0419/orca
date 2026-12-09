@@ -74,10 +74,12 @@ describe('claude-clean-instance-hygiene', () => {
     const ws = '/Users/runner/workspaces/app'
     const home = '/Users/runner'
     expect(evaluateDangerousRmCommand('rm -rf /', ws, home).blocked).toBe(true)
-    expect(evaluateDangerousRmCommand('sudo rm -rf --no-preserve-root /etc', ws, home).blocked).toBe(
+    expect(
+      evaluateDangerousRmCommand('sudo rm -rf --no-preserve-root /etc', ws, home).blocked
+    ).toBe(true)
+    expect(evaluateDangerousRmCommand('cd build && rm -rf ~/Documents', ws, home).blocked).toBe(
       true
     )
-    expect(evaluateDangerousRmCommand('cd build && rm -rf ~/Documents', ws, home).blocked).toBe(true)
     expect(evaluateDangerousRmCommand('rm -rf $HOME/.ssh', ws, home).blocked).toBe(true)
     expect(evaluateDangerousRmCommand('rm -rf ../sibling-repo', ws, home).blocked).toBe(true)
     expect(evaluateDangerousRmCommand('rm -rf *', ws, home).blocked).toBe(true)

@@ -32,9 +32,23 @@ const LOOPBACK_HOSTS = new Set([
   '::1'
 ])
 
+function parseIPv4Octets(hostname: string): number[] | null {
+  const parts = hostname.split('.')
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) {
+    return null
+  }
+  const octets = parts.map(Number)
+  return octets.every((octet) => octet >= 0 && octet <= 255) ? octets : null
+}
+
+function isLoopbackIPv4Address(hostname: string): boolean {
+  const octets = parseIPv4Octets(hostname)
+  return octets !== null && octets[0] === 127
+}
+
 function isPrivateIPv4Address(hostname: string): boolean {
-  const octets = hostname.split('.').map(Number)
-  if (octets.length !== 4 || octets.some((octet) => !Number.isInteger(octet))) {
+  const octets = parseIPv4Octets(hostname)
+  if (!octets) {
     return false
   }
   return (
@@ -78,7 +92,7 @@ export function classifyRemotePairingHostname(hostname: string): RemotePairingEn
   if (
     LOOPBACK_HOSTS.has(normalized) ||
     normalized.endsWith('.localhost') ||
-    normalized.startsWith('127.')
+    isLoopbackIPv4Address(normalized)
   ) {
     return 'loopback'
   }

@@ -67,11 +67,19 @@ export function handleNativeChatWebLink(
     return true
   }
   if (!isTerminalLinkActionActivation(event)) {
+    if (deps.sourceOwner.kind === 'runtime') {
+      event.preventDefault()
+      return true
+    }
     return false
   }
 
   if (!deps.actionsEnabled) {
     if (deps.plainClickBehavior === 'none') {
+      if (deps.sourceOwner.kind === 'runtime') {
+        event.preventDefault()
+        return true
+      }
       return false
     }
     event.preventDefault()

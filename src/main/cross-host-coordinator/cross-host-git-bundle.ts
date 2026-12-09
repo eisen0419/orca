@@ -1,16 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  unlink,
-  writeFile
-} from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import {
   CROSS_HOST_GIT_BUNDLE_MAX_BYTES,
   type CrossHostGitBundleApplyResult,
@@ -18,11 +9,21 @@ import {
   type CrossHostGitFileWrite
 } from '../../shared/rpc-contract/cross-host/cross-host-git-bundle-params'
 import {
+  applyCrossHostWorktreeFileDelta,
+  readSyncedUntrackedManifest,
+  STAGED_LAYER_TRAILER
+} from './cross-host-git-fs'
+import {
+  purgeExcludedStagedIndexPaths,
+  unpackCrossHostIncomingBundle
+} from './cross-host-git-unpack'
+import {
   isExcludedCrossHostSyncPath,
   normalizeGitRemoteCanonicalKey,
   normalizeSafeRelativePath,
   parsePorcelainStatusZ,
   runGit,
+  sanitizeGitRemoteUrl,
   tryRunGit
 } from './cross-host-git-helpers'
 
@@ -49,7 +50,9 @@ export async function createCrossHostGitSnapshot(
   options?: { maxBytes?: number }
 ): Promise<LocalGitSnapshotOutput> {
   const maxBytes = options?.maxBytes ?? CROSS_HOST_GIT_BUNDLE_MAX_BYTES
-  const insideWorkTree = (await tryRunGit(worktreePath, ['rev-parse', '--is-inside-work-tree']))?.trim()
+  const insideWorkTree = (
+    await tryRunGit(worktreePath, ['rev-parse', '--is-inside-work-tree'])
+  )?.trim()
   if (insideWorkTree !== 'true') {
     return {
       canonicalKey: null,
@@ -66,10 +69,11 @@ export async function createCrossHostGitSnapshot(
   const headSha = (await tryRunGit(worktreePath, ['rev-parse', '--verify', 'HEAD']))?.trim() ?? null
   const branch =
     (await tryRunGit(worktreePath, ['symbolic-ref', '--short', '-q', 'HEAD']))?.trim() || null
-  const remoteUrl =
+  const rawRemoteUrl =
     (await tryRunGit(worktreePath, ['remote', 'get-url', 'origin']))?.trim() ||
     (await tryRunGit(worktreePath, ['remote', 'get-url', 'upstream']))?.trim() ||
     null
+  const remoteUrl = sanitizeGitRemoteUrl(rawRemoteUrl)
   const canonicalKey = normalizeGitRemoteCanonicalKey(remoteUrl)
 
   const statusRaw = await runGit(worktreePath, ['status', '--porcelain=v1', '-z', '-uall'])
@@ -88,9 +92,9 @@ export async function createCrossHostGitSnapshot(
       continue
     }
     seenPaths.add(safeRel)
-    if (isExcludedCrossHostSyncPath(safeRel)) {
+    if (isExcludedCrossHostSyncPath(change.path) || isExcludedCrossHostSyncPath(safeRel)) {
       if (basename(safeRel).toLowerCase() !== 'claude.local.md') {
-        skippedSecrets.push(safeRel)
+        skippedSecrets.push(change.path)
       }
       continue
     }
@@ -98,12 +102,14 @@ export async function createCrossHostGitSnapshot(
       stagedPaths.push(safeRel)
     }
     const fullPath = resolve(worktreePath, safeRel)
-    if (change.deleted) {
-      deletes.push(safeRel)
+    const stats = await lstat(fullPath).catch(() => null)
+    if (!stats) {
+      if (change.deleted) {
+        deletes.push(safeRel)
+      }
       continue
     }
-    const stats = await lstat(fullPath).catch(() => null)
-    if (!stats || !stats.isFile()) {
+    if (!stats.isFile()) {
       continue
     }
     if (runningBytes + stats.size > maxBytes) {
@@ -116,6 +122,24 @@ export async function createCrossHostGitSnapshot(
     writes.push({ relativePath: safeRel, contentBase64: content.toString('base64') })
   }
 
+  // Only propagate deletions for untracked files that were actually written onto THIS worktree by a prior inbound apply.
+  const prevInboundUntracked = await readSyncedUntrackedManifest(worktreePath)
+  for (const prev of prevInboundUntracked) {
+    if (seenPaths.has(prev.path) || isExcludedCrossHostSyncPath(prev.path)) {
+      continue
+    }
+    const stillExists = await lstat(resolve(worktreePath, prev.path)).catch(() => null)
+    if (stillExists) {
+      continue
+    }
+    const trackedInHead =
+      headSha !== null &&
+      (await tryRunGit(worktreePath, ['cat-file', '-e', `${headSha}:${prev.path}`])) !== null
+    if (!trackedInHead) {
+      deletes.push(prev.path)
+    }
+  }
+
   let bundleBase64: string | null = null
   if (headSha) {
     const tempDir = await mkdtemp(join(tmpdir(), 'orca-git-handoff-'))
@@ -124,8 +148,13 @@ export async function createCrossHostGitSnapshot(
     const tempRef = `refs/orca-handoff/${randomUUID()}`
     try {
       const realIndexRel = (await runGit(worktreePath, ['rev-parse', '--git-path', 'index'])).trim()
-      await copyFile(resolve(worktreePath, realIndexRel), tempIndexPath).catch(() => undefined)
       const indexEnv = { GIT_INDEX_FILE: tempIndexPath }
+      const copiedIndex = await copyFile(resolve(worktreePath, realIndexRel), tempIndexPath)
+        .then(() => true)
+        .catch(() => false)
+      if (!copiedIndex) {
+        await runGit(worktreePath, ['read-tree', headSha], indexEnv)
+      }
       const authorEnv = {
         ...indexEnv,
         GIT_AUTHOR_NAME: 'Orca Sync',
@@ -134,23 +163,40 @@ export async function createCrossHostGitSnapshot(
         GIT_COMMITTER_EMAIL: 'sync@orca.local'
       }
 
-      // 3-State Step 1: Commit exact Staged Index state on top of HEAD without mutating user index.
+      await purgeExcludedStagedIndexPaths(worktreePath, headSha, indexEnv)
+      // 3-State Step 1: Commit sanitized Staged Index state on top of HEAD without mutating user index.
       const stagedTreeSha = (await runGit(worktreePath, ['write-tree'], indexEnv)).trim()
       const stagedCommitSha = (
         await runGit(
           worktreePath,
-          ['commit-tree', stagedTreeSha, '-p', headSha, '-m', 'orca-cross-host-staged'],
+          [
+            'commit-tree',
+            stagedTreeSha,
+            '-p',
+            headSha,
+            '-m',
+            `orca-cross-host-staged\n\n${STAGED_LAYER_TRAILER}`
+          ],
           authorEnv
         )
       ).trim()
 
-      // 3-State Step 2: Stage working-tree writes/deletes into tempIndex and commit on top of stagedCommitSha.
+      // 3-State Step 2: Stage working-tree writes/deletes using :(literal) pathspecs so '*'/'?' never re-stage secrets.
       if (writes.length > 0) {
-        await runGit(worktreePath, ['add', '--', ...writes.map((e) => e.relativePath)], indexEnv)
+        await runGit(
+          worktreePath,
+          ['add', '--', ...writes.map((e) => `:(literal)${e.relativePath}`)],
+          indexEnv
+        )
       }
       if (deletes.length > 0) {
-        await runGit(worktreePath, ['rm', '--cached', '--ignore-unmatch', '--', ...deletes], indexEnv)
+        await runGit(
+          worktreePath,
+          ['rm', '--cached', '--ignore-unmatch', '--', ...deletes.map((p) => `:(literal)${p}`)],
+          indexEnv
+        )
       }
+      await purgeExcludedStagedIndexPaths(worktreePath, headSha, indexEnv)
 
       const treeSha = (await runGit(worktreePath, ['write-tree'], indexEnv)).trim()
       const commitSha = (
@@ -163,7 +209,9 @@ export async function createCrossHostGitSnapshot(
 
       await runGit(worktreePath, ['update-ref', tempRef, commitSha])
       const hasOriginRefs = Boolean(
-        (await tryRunGit(worktreePath, ['for-each-ref', '--count=1', 'refs/remotes/origin']))?.trim()
+        (
+          await tryRunGit(worktreePath, ['for-each-ref', '--count=1', 'refs/remotes/origin'])
+        )?.trim()
       )
       const bundleArgs = hasOriginRefs
         ? ['bundle', 'create', bundlePath, tempRef, '--not', '--remotes=origin']
@@ -203,116 +251,28 @@ export async function applyCrossHostGitSnapshot(
     allowDivergedTarget?: boolean
   }
 ): Promise<CrossHostGitBundleApplyResult> {
-  let appliedBundle = false
-  let restoredStagedFromBundle = false
-  if (input.bundleBase64) {
-    const tempDir = await mkdtemp(join(tmpdir(), 'orca-git-apply-'))
-    const bundlePath = join(tempDir, 'incoming.bundle')
-    const incomingRef = `refs/orca-handoff/incoming-${randomUUID()}`
-    try {
-      await writeFile(bundlePath, Buffer.from(input.bundleBase64, 'base64'))
-      if ((await tryRunGit(worktreePath, ['bundle', 'verify', bundlePath])) !== null) {
-        const headLine = (await runGit(worktreePath, ['bundle', 'list-heads', bundlePath]))
-          .trim()
-          .split('\n')
-          .at(0)
-        const refName = headLine?.split(/\s+/).at(1)
-        if (
-          refName &&
-          (await tryRunGit(worktreePath, ['fetch', bundlePath, `${refName}:${incomingRef}`])) !== null
-        ) {
-          const parent1 =
-            (await tryRunGit(worktreePath, ['rev-parse', '--verify', `${incomingRef}^`]))?.trim() ??
-            null
-          const parent1Subject = parent1
-            ? (await tryRunGit(worktreePath, ['log', '-1', '--format=%s', parent1]))?.trim()
-            : null
-          const isThreeState = parent1Subject === 'orca-cross-host-staged'
-          const sourceHeadSha = isThreeState
-            ? ((await tryRunGit(worktreePath, ['rev-parse', '--verify', `${incomingRef}^^`]))?.trim() ??
-              parent1)
-            : parent1
-          const stagedCommitSha = isThreeState ? parent1 : null
+  const unpacked = input.bundleBase64
+    ? await unpackCrossHostIncomingBundle(
+        worktreePath,
+        input.bundleBase64,
+        input.headSha,
+        input.allowDivergedTarget
+      )
+    : { appliedBundle: false, restoredStagedFromBundle: false }
 
-          if (sourceHeadSha) {
-            const currentHeadSha =
-              (await tryRunGit(worktreePath, ['rev-parse', '--verify', 'HEAD']))?.trim() ?? null
-            if (currentHeadSha && currentHeadSha !== sourceHeadSha && !input.allowDivergedTarget) {
-              const isFastForward =
-                (await tryRunGit(worktreePath, [
-                  'merge-base',
-                  '--is-ancestor',
-                  currentHeadSha,
-                  sourceHeadSha
-                ])) !== null
-              if (!isFastForward) {
-                throw new Error(
-                  'Target branch has diverged local commits not present in source; reconcile or push before overwriting.'
-                )
-              }
-            }
-            const targetDirty = (
-              await runGit(worktreePath, ['status', '--porcelain=v1', '-uno'])
-            ).trim()
-            if (!targetDirty) {
-              await tryRunGit(worktreePath, ['reset', '--hard', sourceHeadSha])
-            }
-            if (stagedCommitSha) {
-              restoredStagedFromBundle =
-                (await tryRunGit(worktreePath, ['read-tree', stagedCommitSha])) !== null
-            }
-          }
-          appliedBundle = true
-        }
-      }
-    } finally {
-      await tryRunGit(worktreePath, ['update-ref', '-d', incomingRef])
-      await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
-    }
-  }
-
-  const rootPrefix = `${resolve(worktreePath)}/`
-  let appliedDeletes = 0
-  for (const rel of input.fileDelta?.deletes ?? []) {
-    const safeRel = normalizeSafeRelativePath(rel)
-    if (isExcludedCrossHostSyncPath(safeRel)) {
-      continue
-    }
-    const targetFile = resolve(worktreePath, safeRel)
-    if (!targetFile.startsWith(rootPrefix)) {
-      throw new Error(`Refusing out-of-worktree delete: ${safeRel}`)
-    }
-    await unlink(targetFile).catch(() => undefined)
-    appliedDeletes += 1
-  }
-
-  let appliedWrites = 0
-  for (const entry of input.fileDelta?.writes ?? []) {
-    const safeRel = normalizeSafeRelativePath(entry.relativePath)
-    if (isExcludedCrossHostSyncPath(safeRel)) {
-      continue
-    }
-    const targetFile = resolve(worktreePath, safeRel)
-    if (!targetFile.startsWith(rootPrefix)) {
-      throw new Error(`Refusing out-of-worktree write: ${safeRel}`)
-    }
-    await mkdir(dirname(targetFile), { recursive: true })
-    await writeFile(targetFile, Buffer.from(entry.contentBase64, 'base64'))
-    appliedWrites += 1
-  }
-
-  let appliedStagedPaths = 0
-  if (!restoredStagedFromBundle && (input.stagedPaths?.length ?? 0) > 0) {
-    const safeStaged = (input.stagedPaths ?? [])
-      .map((rel) => normalizeSafeRelativePath(rel))
-      .filter((rel) => !isExcludedCrossHostSyncPath(rel))
-    if (safeStaged.length > 0 && (await tryRunGit(worktreePath, ['add', '-A', '--', ...safeStaged])) !== null) {
-      appliedStagedPaths = safeStaged.length
-    }
-  } else if (restoredStagedFromBundle) {
-    appliedStagedPaths = input.stagedPaths?.length ?? 0
-  }
+  const { appliedWrites, appliedDeletes, appliedStagedPaths } =
+    await applyCrossHostWorktreeFileDelta(worktreePath, {
+      fileDelta: input.fileDelta,
+      stagedPaths: input.stagedPaths,
+      restoredStagedFromBundle: unpacked.restoredStagedFromBundle
+    })
 
   const headSha = (await tryRunGit(worktreePath, ['rev-parse', '--verify', 'HEAD']))?.trim() ?? null
-  return { appliedBundle, appliedWrites, appliedDeletes, appliedStagedPaths, headSha }
+  return {
+    appliedBundle: unpacked.appliedBundle,
+    appliedWrites,
+    appliedDeletes,
+    appliedStagedPaths,
+    headSha
+  }
 }

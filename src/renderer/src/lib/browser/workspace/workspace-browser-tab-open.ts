@@ -219,18 +219,18 @@ export async function openWorkspaceBrowserTab(
   ) {
     throw hostUnavailableFailure(presentation.error, 'workspace host does not own its runtime')
   }
-  // Preserve desktop-provider behavior only for opted-in sources and SSH-deployed servers.
-  if (
-    (request.browseFromThisDevice && expectedEnvironmentId === null && host?.kind === 'runtime') ||
-    ((expectedEnvironmentId === null ||
-      sshDeploymentClientRoute ||
-      (request.allowClientBrowserFallback && runtimeOwnerRoute)) &&
-      availability.provider === 'local-client')
-  ) {
-    const localHostId = host && host.kind !== 'runtime' ? host.id : LOCAL_EXECUTION_HOST_ID
-    const ownerHostId =
-      host?.kind === 'runtime' && route.executionHostId ? route.executionHostId : localHostId
-    return createClientBrowserTab(state, request, localHostId, presentation, ownerHostId)
+  // Paired remote runtime workspaces never fall back or opt in to local desktop client-browser tabs.
+  if (host?.kind === 'runtime') {
+    if (availability.provider === 'local-client') {
+      throw routeFailure(
+        presentation.error,
+        'paired remote runtime workspaces never open local desktop browser tabs',
+        'browser_unavailable'
+      )
+    }
+  } else if (availability.provider === 'local-client') {
+    const localHostId = host ? host.id : LOCAL_EXECUTION_HOST_ID
+    return createClientBrowserTab(state, request, localHostId, presentation, localHostId)
   }
   const destination =
     request.linkContext && route.executionHostId

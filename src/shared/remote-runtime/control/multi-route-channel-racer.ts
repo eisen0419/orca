@@ -86,7 +86,8 @@ export function createMultiRouteChannelOpener(
     }
 
     let closedByOwner = false
-    let winner: { entry: MultiRouteCandidateOpener; channel: AuthenticatedRuntimeChannel } | null = null
+    let winner: { entry: MultiRouteCandidateOpener; channel: AuthenticatedRuntimeChannel } | null =
+      null
     let transportNotified = false
     let authNotified = false
     let finalClosed = false
@@ -101,6 +102,7 @@ export function createMultiRouteChannelOpener(
     let fallbackStarted = false
 
     const inFlight = new Map<number, AuthenticatedRuntimeChannel>()
+    const closedChannels = new WeakSet<AuthenticatedRuntimeChannel>()
     const failedIndices = new Set<number>()
     const startedIndices = new Set<number>()
     const fastIndices: number[] = []
@@ -108,6 +110,13 @@ export function createMultiRouteChannelOpener(
     openers.forEach((entry, idx) => {
       ;(entry.candidate.fastHeadStart ? fastIndices : fallbackIndices).push(idx)
     })
+
+    const closeChannelOnce = (ch: AuthenticatedRuntimeChannel | null | undefined): void => {
+      if (ch && !closedChannels.has(ch)) {
+        closedChannels.add(ch)
+        ch.close()
+      }
+    }
 
     const clearHeadStart = (): void => {
       if (headStartTimer !== null) {
@@ -121,7 +130,7 @@ export function createMultiRouteChannelOpener(
       for (const [idx, ch] of Array.from(inFlight.entries())) {
         if (idx !== exceptIdx) {
           inFlight.delete(idx)
-          ch.close()
+          closeChannelOnce(ch)
         }
       }
     }
@@ -140,7 +149,10 @@ export function createMultiRouteChannelOpener(
       const totalExpected = fallbackStarted
         ? openers.length
         : fastIndices.length + (fallbackIndices.length === 0 ? 0 : 1)
-      if (failedIndices.size >= openers.length || (inFlight.size === 0 && failedIndices.size >= totalExpected)) {
+      if (
+        failedIndices.size >= openers.length ||
+        (inFlight.size === 0 && failedIndices.size >= totalExpected)
+      ) {
         finalClosed = true
         clearHeadStart()
         const failure = failureHolder.current ?? {
@@ -177,7 +189,7 @@ export function createMultiRouteChannelOpener(
         onAuthenticated: () => {
           if (closedByOwner || winner) {
             inFlight.delete(idx)
-            candidateChannel?.close()
+            closeChannelOnce(candidateChannel)
             return
           }
           if (!candidateChannel) {
@@ -222,7 +234,7 @@ export function createMultiRouteChannelOpener(
       }
       candidateChannel = opened.channel
       if (winner || closedByOwner) {
-        candidateChannel.close()
+        closeChannelOnce(candidateChannel)
         return
       }
       inFlight.set(idx, candidateChannel)
@@ -287,7 +299,7 @@ export function createMultiRouteChannelOpener(
           }
           closedByOwner = true
           closeLosers()
-          winner?.channel.close()
+          closeChannelOnce(winner?.channel)
         }
       }
     }

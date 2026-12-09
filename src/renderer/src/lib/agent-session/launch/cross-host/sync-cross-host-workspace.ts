@@ -71,7 +71,9 @@ async function pullRemoteChangesViaStockRpcFallback(
     params: { worktree: localWorktreeSelector }
   })
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: git.status returns GitStatusResult object when ok is true.
-  const localHead = localStatusCall.ok ? ((localStatusCall.result as GitStatusResult | null)?.head ?? null) : null
+  const localHead = localStatusCall.ok
+    ? ((localStatusCall.result as GitStatusResult | null)?.head ?? null)
+    : null
 
   const remoteStatusRes = await callRemoteRuntime<GitStatusResult>(
     remoteEnvironmentId,
@@ -90,7 +92,11 @@ async function pullRemoteChangesViaStockRpcFallback(
     if (isExcludedClientCrossHostPath(entry.path)) {
       continue
     }
-    if (entry.oldPath && !isExcludedClientCrossHostPath(entry.oldPath) && entry.status === 'renamed') {
+    if (
+      entry.oldPath &&
+      !isExcludedClientCrossHostPath(entry.oldPath) &&
+      entry.status === 'renamed'
+    ) {
       deletePaths.add(entry.oldPath)
     }
     if (entry.area === 'staged') {
@@ -104,14 +110,17 @@ async function pullRemoteChangesViaStockRpcFallback(
   }
 
   if (localHead && remoteStatusRes.result.head && localHead !== remoteStatusRes.result.head) {
+    type CompareItem = { path: string; status?: string; oldPath?: string }
     const compareRes = await callRemoteRuntime<{
-      files?: { path: string; status?: string; oldPath?: string }[]
+      entries?: CompareItem[]
+      files?: CompareItem[]
     }>(remoteEnvironmentId, 'git.branchCompare', {
       worktree: remoteWorktreeSelector,
       baseRef: localHead
     })
     if (compareRes.ok) {
-      for (const file of compareRes.result.files ?? []) {
+      const diffItems = compareRes.result.entries ?? compareRes.result.files ?? []
+      for (const file of diffItems) {
         if (isExcludedClientCrossHostPath(file.path)) {
           continue
         }

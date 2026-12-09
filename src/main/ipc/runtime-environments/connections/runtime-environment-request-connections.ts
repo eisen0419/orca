@@ -36,7 +36,10 @@ import { declareWslHostClient } from '../../../wsl/host-lifecycle/wsl-host-clien
 import { onWslHostIdleStopCleared } from '../../../wsl/host-lifecycle/wsl-host-idle-stop'
 import { declarePairedDesktopAccount } from './paired-desktop-account-declaration'
 import * as relayLink from './runtime-environment-relay-link'
-import { noteOneLinkHostCapabilities } from './runtime-environment-one-link'
+import {
+  noteOneLinkHostCapabilities,
+  remoteRuntimeOneLinkAllowed
+} from './runtime-environment-one-link'
 import { noteRemoteRuntimeConnectionReady } from './runtime-environment-connection-ready'
 import {
   refreshDiscoveredDirectEndpoints,
@@ -96,15 +99,10 @@ export function sendRemoteRuntimeConnectionRequest<TResult>(
   let cached = requestConnections.get(environmentId)
   if (!cached || cached.pairingKey !== pairingKey) {
     cached?.connection.close()
-    cached = {
-      pairingKey,
-      connection: new RemoteRuntimeRequestConnection(
-        pairedConnection,
-        ELECTRON_REMOTE_RUNTIME_CLIENT_CAPABILITIES,
-        // Work that waits on a ready connection starts when the socket is, whatever opened it.
-        () => noteRemoteRuntimeConnectionReady(environmentId)
-      )
-    }
+    const onReady = () => noteRemoteRuntimeConnectionReady(environmentId)
+    const caps = ELECTRON_REMOTE_RUNTIME_CLIENT_CAPABILITIES
+    const connection = new RemoteRuntimeRequestConnection(pairedConnection, caps, onReady)
+    cached = { pairingKey, connection }
     requestConnections.set(environmentId, cached)
     noteRuntimeEnvironmentTransportPublished(environmentId)
   }
@@ -227,9 +225,7 @@ export function closeRemoteRuntimeSharedControlConnection(environmentId: string)
 export function redeclarePairedDesktopAccounts(): void {
   for (const { connection } of sharedControlConnections.values()) {
     if (connection.getDiagnostics().state === 'ready') {
-      declarePairedDesktopAccount((method, params, timeoutMs) =>
-        connection.request(method, params, timeoutMs)
-      )
+      declarePairedDesktopAccount((m, p, t) => connection.request(m, p, t))
     }
   }
 }
@@ -264,7 +260,6 @@ export function retryRemoteRuntimeSharedControlConnectionsNow(): void {
   for (const { connection } of sharedControlConnections.values()) {
     connection.retryNow()
   }
-  // OPEN sockets can be dead after suspend with no reconnect timer; probe every socket (#9092).
   probeAllRemoteRuntimeSocketsNow()
 }
 
@@ -283,21 +278,15 @@ function getSharedControlConnection(
       new RemoteRuntimeSharedControlConnection(pairedConnection, {
         environmentId,
         ...sharedControlEnvironmentPolicy(environmentId),
-        // Ws pongs can come from a relay hop or a runtime whose request path is stuck (#39785).
         appHeartbeat: {},
-        // Ready for one link; a direct host uses it once its status lists binary channels.
         ...relayLink.controlLinkOptions(environmentId, pairedConnection),
-        // R39: every ready socket, including after a reconnect, re-declares this installation, and
-        // the Orca account it is signed in to.
         onReady: async () => {
-          const request = (method: string, params: unknown, timeoutMs: number) =>
-            connection.request(method, params, timeoutMs)
-          declarePairedDesktopAccount(request)
+          const req = (m: string, p: unknown, t: number) => connection.request(m, p, t)
+          declarePairedDesktopAccount(req)
           noteRemoteRuntimeConnectionReady(environmentId)
           refreshDiscoveredDirectEndpoints(environmentId, connection)
-          await declareWslHostClient(environmentId, request)
+          await declareWslHostClient(environmentId, req)
         },
-        // Wall-clock time includes suspend, expiring pre-sleep answers.
         onAnswered: () => void (answeredAt = Date.now()),
         onDiagnosticsChanged: (diagnostics) => {
           if (getRuntimeEnvironmentTransportGeneration(environmentId) !== transportGeneration) {
@@ -305,22 +294,23 @@ function getSharedControlConnection(
           }
           publishRuntimeEnvironmentDiagnostics({ environmentId, transportGeneration, diagnostics })
           noteRuntimeEnvironmentSharedControlContact(environmentId, diagnostics)
+          const down = diagnostics.state === 'closed' || diagnostics.state === 'reconnecting'
           const status =
-            diagnostics.state === 'ready'
-              ? 'ready'
-              : diagnostics.state === 'closed' || diagnostics.state === 'reconnecting'
-                ? 'disconnected'
-                : 'connecting'
-          getOwnedRuntimeEnvironmentStatusOwner(environmentId)?.connectionChanged(status, diagnostics)
+            diagnostics.state === 'ready' ? 'ready' : down ? 'disconnected' : 'connecting'
+          getOwnedRuntimeEnvironmentStatusOwner(environmentId)?.connectionChanged(
+            status,
+            diagnostics
+          )
         }
       })
     cached = { pairingKey, answeredAt: () => answeredAt, connection }
     sharedControlConnections.set(environmentId, cached)
-    startEnvironmentUpgradeMonitor(environmentId, pairedConnection, connection, ELECTRON_REMOTE_RUNTIME_CLIENT_CAPABILITIES)
+    const caps = ELECTRON_REMOTE_RUNTIME_CLIENT_CAPABILITIES
+    const oneLink = () => remoteRuntimeOneLinkAllowed(environmentId, pairedConnection)
+    startEnvironmentUpgradeMonitor(environmentId, pairedConnection, connection, caps, oneLink)
     noteRuntimeEnvironmentTransportPublished(environmentId)
     relayLink.claimRelayOneLink(environmentId, pairedConnection, connection)
     const entry = cached
-    // Ready requires this socket's own server frame, which stamps its answer time.
     setSharedControlAnswerSource(environmentId, entry.connection, () =>
       entry.connection.getDiagnostics().state === 'ready' ? entry.answeredAt() : null
     )
