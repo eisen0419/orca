@@ -1,33 +1,30 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   CROSS_HOST_GIT_BUNDLE_MAX_BYTES,
+  CROSS_HOST_MAX_FILE_WRITES,
+  CROSS_HOST_SINGLE_FILE_MAX_BYTES,
   type CrossHostGitBundleApplyResult,
-  type CrossHostGitFileDelta,
-  type CrossHostGitFileWrite
+  type CrossHostGitFileDelta
 } from '../../shared/rpc-contract/cross-host/cross-host-git-bundle-params'
-import {
-  applyCrossHostWorktreeFileDelta,
-  readSyncedUntrackedManifest,
-  STAGED_LAYER_TRAILER
-} from './cross-host-git-fs'
-import {
-  purgeExcludedStagedIndexPaths,
-  unpackCrossHostIncomingBundle
-} from './cross-host-git-unpack'
+import { applyCrossHostWorktreeFileDelta, STAGED_LAYER_TRAILER } from './cross-host-git-fs'
 import {
   isExcludedCrossHostSyncPath,
+  isUntrackedHeavyArtifactPath,
   normalizeGitRemoteCanonicalKey,
-  normalizeSafeRelativePath,
-  parsePorcelainStatusZ,
   runGit,
   sanitizeGitRemoteUrl,
   tryRunGit
 } from './cross-host-git-helpers'
+import { scanGitWorktreeFileDelta, scanNonGitFolderWrites } from './cross-host-git-scan'
+import {
+  purgeExcludedStagedIndexPaths,
+  unpackCrossHostIncomingBundle
+} from './cross-host-git-unpack'
 
-export { isExcludedCrossHostSyncPath, normalizeGitRemoteCanonicalKey }
+export { isExcludedCrossHostSyncPath, isUntrackedHeavyArtifactPath, normalizeGitRemoteCanonicalKey }
 
 export type LocalGitSnapshotOutput = {
   canonicalKey: string | null
@@ -38,6 +35,7 @@ export type LocalGitSnapshotOutput = {
   fileDelta: CrossHostGitFileDelta
   stagedPaths: string[]
   skippedSecrets: string[]
+  skippedOversized: string[]
 }
 
 /**
@@ -47,22 +45,32 @@ export type LocalGitSnapshotOutput = {
  */
 export async function createCrossHostGitSnapshot(
   worktreePath: string,
-  options?: { maxBytes?: number }
+  options?: { maxBytes?: number; singleFileMaxBytes?: number }
 ): Promise<LocalGitSnapshotOutput> {
   const maxBytes = options?.maxBytes ?? CROSS_HOST_GIT_BUNDLE_MAX_BYTES
+  const singleFileMaxBytes = Math.min(
+    maxBytes,
+    options?.singleFileMaxBytes ?? CROSS_HOST_SINGLE_FILE_MAX_BYTES
+  )
   const insideWorkTree = (
     await tryRunGit(worktreePath, ['rev-parse', '--is-inside-work-tree'])
   )?.trim()
   if (insideWorkTree !== 'true') {
+    const folderScan = await scanNonGitFolderWrites(worktreePath, {
+      maxBytes,
+      singleFileMaxBytes,
+      maxWrites: CROSS_HOST_MAX_FILE_WRITES
+    })
     return {
       canonicalKey: null,
       remoteUrl: null,
       branch: null,
       headSha: null,
       bundleBase64: null,
-      fileDelta: { writes: [], deletes: [] },
+      fileDelta: { writes: folderScan.writes, deletes: [] },
       stagedPaths: [],
-      skippedSecrets: []
+      skippedSecrets: folderScan.skippedSecrets,
+      skippedOversized: folderScan.skippedOversized
     }
   }
 
@@ -76,69 +84,17 @@ export async function createCrossHostGitSnapshot(
   const remoteUrl = sanitizeGitRemoteUrl(rawRemoteUrl)
   const canonicalKey = normalizeGitRemoteCanonicalKey(remoteUrl)
 
-  const statusRaw = await runGit(worktreePath, ['status', '--porcelain=v1', '-z', '-uall'])
-  const parsedChanges = parsePorcelainStatusZ(statusRaw)
-
-  const writes: CrossHostGitFileWrite[] = []
-  const deletes: string[] = []
-  const stagedPaths: string[] = []
-  const skippedSecrets: string[] = []
-  const seenPaths = new Set<string>()
-  let runningBytes = 0
-
-  for (const change of parsedChanges) {
-    const safeRel = normalizeSafeRelativePath(change.path)
-    if (seenPaths.has(safeRel)) {
-      continue
-    }
-    seenPaths.add(safeRel)
-    if (isExcludedCrossHostSyncPath(change.path) || isExcludedCrossHostSyncPath(safeRel)) {
-      if (basename(safeRel).toLowerCase() !== 'claude.local.md') {
-        skippedSecrets.push(change.path)
+  const { writes, deletes, stagedPaths, skippedSecrets, skippedOversized } =
+    await scanGitWorktreeFileDelta({
+      worktreePath,
+      headSha,
+      remoteUrl,
+      limits: {
+        maxBytes,
+        singleFileMaxBytes,
+        maxWrites: CROSS_HOST_MAX_FILE_WRITES
       }
-      continue
-    }
-    if (change.staged) {
-      stagedPaths.push(safeRel)
-    }
-    const fullPath = resolve(worktreePath, safeRel)
-    const stats = await lstat(fullPath).catch(() => null)
-    if (!stats) {
-      if (change.deleted) {
-        deletes.push(safeRel)
-      }
-      continue
-    }
-    if (!stats.isFile()) {
-      continue
-    }
-    if (runningBytes + stats.size > maxBytes) {
-      throw new Error(
-        `Local uncommitted snapshot exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB (${safeRel})`
-      )
-    }
-    const content = await readFile(fullPath)
-    runningBytes += content.byteLength
-    writes.push({ relativePath: safeRel, contentBase64: content.toString('base64') })
-  }
-
-  // Only propagate deletions for untracked files that were actually written onto THIS worktree by a prior inbound apply.
-  const prevInboundUntracked = await readSyncedUntrackedManifest(worktreePath)
-  for (const prev of prevInboundUntracked) {
-    if (seenPaths.has(prev.path) || isExcludedCrossHostSyncPath(prev.path)) {
-      continue
-    }
-    const stillExists = await lstat(resolve(worktreePath, prev.path)).catch(() => null)
-    if (stillExists) {
-      continue
-    }
-    const trackedInHead =
-      headSha !== null &&
-      (await tryRunGit(worktreePath, ['cat-file', '-e', `${headSha}:${prev.path}`])) !== null
-    if (!trackedInHead) {
-      deletes.push(prev.path)
-    }
-  }
+    })
 
   let bundleBase64: string | null = null
   if (headSha) {
@@ -182,17 +138,19 @@ export async function createCrossHostGitSnapshot(
       ).trim()
 
       // 3-State Step 2: Stage working-tree writes/deletes using :(literal) pathspecs so '*'/'?' never re-stage secrets.
-      if (writes.length > 0) {
+      for (let offset = 0; offset < writes.length; offset += 128) {
+        const batch = writes.slice(offset, offset + 128)
         await runGit(
           worktreePath,
-          ['add', '--', ...writes.map((e) => `:(literal)${e.relativePath}`)],
+          ['add', '--', ...batch.map((e) => `:(literal)${e.relativePath}`)],
           indexEnv
         )
       }
-      if (deletes.length > 0) {
+      for (let offset = 0; offset < deletes.length; offset += 128) {
+        const batch = deletes.slice(offset, offset + 128)
         await runGit(
           worktreePath,
-          ['rm', '--cached', '--ignore-unmatch', '--', ...deletes.map((p) => `:(literal)${p}`)],
+          ['rm', '--cached', '--ignore-unmatch', '--', ...batch.map((p) => `:(literal)${p}`)],
           indexEnv
         )
       }
@@ -236,7 +194,8 @@ export async function createCrossHostGitSnapshot(
     bundleBase64,
     fileDelta: { writes, deletes },
     stagedPaths,
-    skippedSecrets
+    skippedSecrets,
+    skippedOversized
   }
 }
 

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -207,5 +207,48 @@ describe('cross-host-git-bundle', () => {
     expect(await readFile(join(targetDir, 'feature.ts'), 'utf8')).toBe('export const feat = 2\n')
     await expect(stat(join(targetDir, '.env.production'))).rejects.toThrow()
     expect(await git(targetDir, ['ls-files'])).not.toContain('.env.production')
+  })
+
+  it('skips untracked dist/.app bundles, nested git repos, and oversized files without throwing, and includes tracked files for no-remote repos', async () => {
+    const scratchDir = await makeTempDir('orca-dirty-scratch-')
+    await git(scratchDir, ['init', '-b', 'main'])
+    await git(scratchDir, ['config', 'user.name', 'Test User'])
+    await git(scratchDir, ['config', 'user.email', 'test@orca.local'])
+
+    await writeFile(join(scratchDir, 'README.md'), '# Scratch Repo\n')
+    await git(scratchDir, ['add', 'README.md'])
+    await git(scratchDir, ['commit', '-m', 'init'])
+
+    const frameworkDir = join(
+      scratchDir,
+      'dist',
+      'Orca-CrossHost.app',
+      'Contents',
+      'Frameworks',
+      'Electron Framework.framework'
+    )
+    await mkdir(frameworkDir, { recursive: true })
+    await writeFile(join(frameworkDir, 'Electron Framework'), Buffer.alloc(4096, 0x7f))
+
+    const nestedRepo = join(scratchDir, 'orca')
+    await mkdir(nestedRepo, { recursive: true })
+    await git(nestedRepo, ['init', '-b', 'main'])
+    await writeFile(join(nestedRepo, 'nested.ts'), 'export const nested = true\n')
+
+    await writeFile(join(scratchDir, 'huge-data.dat'), Buffer.alloc(2048, 0x42))
+    await mkdir(join(scratchDir, 'scripts'), { recursive: true })
+    await writeFile(join(scratchDir, 'scripts', 'verify.sh'), '#!/bin/sh\necho ok\n')
+
+    const snapshot = await createCrossHostGitSnapshot(scratchDir, {
+      maxBytes: 16 * 1024,
+      singleFileMaxBytes: 1024
+    })
+
+    const syncedPaths = snapshot.fileDelta.writes.map((w) => w.relativePath).sort()
+    expect(syncedPaths).toEqual(['README.md', 'scripts/verify.sh'])
+    expect(snapshot.stagedPaths).toEqual([])
+    expect(snapshot.skippedOversized).toEqual(
+      expect.arrayContaining(['dist', 'orca', 'huge-data.dat'])
+    )
   })
 })

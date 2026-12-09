@@ -1,5 +1,6 @@
 import type { CrossHostGitFileDelta } from '../../../../../../shared/rpc-contract/cross-host/cross-host-git-bundle-params'
 import type { RpcMethodName } from '../../../../../../shared/rpc-contract/rpc-params-catalog.generated'
+import { sanitizeCrossHostSlug, type RemoteRepoCandidate } from './cross-host-coordinator-matching'
 
 export type CrossHostRemoteRpcMethod =
   | RpcMethodName
@@ -12,6 +13,30 @@ export type RemoteRpcCallFn = <T>(
   params?: unknown,
   timeoutMs?: number
 ) => Promise<{ ok: true; result: T } | { ok: false; code?: string; message: string }>
+
+export async function callRemoteRuntime<T>(
+  environmentId: string,
+  method: CrossHostRemoteRpcMethod,
+  params?: unknown,
+  timeoutMs = 30_000
+): Promise<{ ok: true; result: T } | { ok: false; code?: string; message: string }> {
+  const response = await window.api.runtimeEnvironments.call({
+    selector: environmentId,
+    method,
+    ...(params !== undefined ? { params } : {}),
+    timeoutMs,
+    wake: true
+  })
+  if (!response.ok) {
+    return {
+      ok: false,
+      code: response.error?.code,
+      message: response.error?.message ?? `Remote RPC ${method} failed`
+    }
+  }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: runtimeEnvironments.call returns untyped unknown result over IPC; callers specify the RPC reply contract T and guard nullable fields.
+  return { ok: true, result: response.result as T }
+}
 
 // 384 KiB of raw bytes = 524,288 base64 characters (divisible by 4 so every slice is valid padded/unpadded base64).
 const BASE64_CHUNK_CHARS = 512 * 1024
@@ -89,4 +114,79 @@ export async function applyFileDeltaViaStockRemoteRpc(args: {
   }
 
   return syncedCount
+}
+
+export async function provisionScratchRemoteRepository(args: {
+  targetEnvironmentId: string
+  repoDisplayName: string
+  localRepoId: string
+  callRemote: RemoteRpcCallFn
+}): Promise<{ repo: RemoteRepoCandidate; createdFresh: boolean }> {
+  const parentRes = await args.callRemote<{ parentPath: string }>(
+    args.targetEnvironmentId,
+    'repo.defaultCreateParent'
+  )
+  if (!parentRes.ok || !parentRes.result.parentPath) {
+    throw new Error(parentRes.ok ? 'Remote project parent unavailable' : parentRes.message)
+  }
+  const parentPath = parentRes.result.parentPath.replace(/[\\/]+$/, '')
+  const baseName = sanitizeCrossHostSlug(args.repoDisplayName)
+
+  type RepoCreateReply = { repo: RemoteRepoCandidate } | { error: string; errorCode?: string }
+  const firstCreate = await args.callRemote<RepoCreateReply>(
+    args.targetEnvironmentId,
+    'repo.create',
+    {
+      parentPath,
+      name: baseName,
+      kind: 'git'
+    },
+    60_000
+  )
+  if (!firstCreate.ok) {
+    throw new Error(firstCreate.message)
+  }
+  if ('repo' in firstCreate.result && firstCreate.result.repo) {
+    return { repo: firstCreate.result.repo, createdFresh: true }
+  }
+
+  const sep = parentPath.includes('\\') ? '\\' : '/'
+  const existingCandidatePath = `${parentPath}${sep}${baseName}`
+  const adoptRes = await args.callRemote<{ repo: RemoteRepoCandidate }>(
+    args.targetEnvironmentId,
+    'repo.add',
+    {
+      path: existingCandidatePath,
+      kind: 'git',
+      displayName: args.repoDisplayName
+    },
+    30_000
+  )
+  if (adoptRes.ok && adoptRes.result.repo) {
+    return { repo: adoptRes.result.repo, createdFresh: false }
+  }
+
+  const shortSuffix = sanitizeCrossHostSlug(args.localRepoId.slice(0, 8))
+  const disambiguatedName = `${baseName}-${shortSuffix}`
+  const fallbackCreate = await args.callRemote<RepoCreateReply>(
+    args.targetEnvironmentId,
+    'repo.create',
+    {
+      parentPath,
+      name: disambiguatedName,
+      kind: 'git'
+    },
+    60_000
+  )
+  if (!fallbackCreate.ok) {
+    throw new Error(fallbackCreate.message)
+  }
+  if ('repo' in fallbackCreate.result && fallbackCreate.result.repo) {
+    return { repo: fallbackCreate.result.repo, createdFresh: true }
+  }
+  throw new Error(
+    'error' in fallbackCreate.result
+      ? fallbackCreate.result.error
+      : `Could not create project "${args.repoDisplayName}" on remote server`
+  )
 }

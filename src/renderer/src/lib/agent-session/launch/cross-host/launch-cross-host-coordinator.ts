@@ -30,41 +30,20 @@ import {
 } from './cross-host-coordinator-matching'
 import {
   applyFileDeltaViaStockRemoteRpc,
-  type CrossHostRemoteRpcMethod
+  callRemoteRuntime,
+  provisionScratchRemoteRepository
 } from './cross-host-stock-file-sync'
 
 export {
   buildManagedClaudeLocalCoordinatorDoc,
+  callRemoteRuntime,
   COORDINATOR_DOC_END,
   COORDINATOR_DOC_START,
   detectCrossHostCoordinatorTarget,
   matchRemoteRepository,
   matchRemoteWorktree,
+  provisionScratchRemoteRepository,
   sanitizeCrossHostSlug
-}
-
-export async function callRemoteRuntime<T>(
-  environmentId: string,
-  method: CrossHostRemoteRpcMethod,
-  params?: unknown,
-  timeoutMs = 30_000
-): Promise<{ ok: true; result: T } | { ok: false; code?: string; message: string }> {
-  const response = await window.api.runtimeEnvironments.call({
-    selector: environmentId,
-    method,
-    ...(params !== undefined ? { params } : {}),
-    timeoutMs,
-    wake: true
-  })
-  if (!response.ok) {
-    return {
-      ok: false,
-      code: response.error?.code,
-      message: response.error?.message ?? `Remote RPC ${method} failed`
-    }
-  }
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: runtimeEnvironments.call returns untyped unknown result over IPC; callers specify the RPC reply contract T and guard nullable fields.
-  return { ok: true, result: response.result as T }
 }
 
 export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
@@ -111,6 +90,7 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       canonicalKey,
       repoDisplayName
     })
+    let createdFreshRemoteRepo = false
 
     if (!remoteRepo && remoteUrl) {
       toast.loading(`Cloning ${repoDisplayName} on ${args.targetEnvironmentName}…`, { id: toastId })
@@ -138,9 +118,17 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
     }
 
     if (!remoteRepo) {
-      throw new Error(
-        `Project "${repoDisplayName}" has no remote URL and is not registered on ${args.targetEnvironmentName} yet.`
-      )
+      toast.loading(`Creating ${repoDisplayName} on ${args.targetEnvironmentName}…`, {
+        id: toastId
+      })
+      const provisioned = await provisionScratchRemoteRepository({
+        targetEnvironmentId: args.targetEnvironmentId,
+        repoDisplayName,
+        localRepoId: snapshot.repoId,
+        callRemote: callRemoteRuntime
+      })
+      remoteRepo = provisioned.repo
+      createdFreshRemoteRepo = provisioned.createdFresh
     }
 
     const worktreeListRes = await callRemoteRuntime<{ worktrees?: RemoteWorktreeCandidate[] }>(
@@ -195,7 +183,8 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
         branch: snapshot.branch,
         headSha: snapshot.headSha,
         fileDelta: snapshot.fileDelta,
-        ...(snapshot.stagedPaths ? { stagedPaths: snapshot.stagedPaths } : {})
+        ...(snapshot.stagedPaths ? { stagedPaths: snapshot.stagedPaths } : {}),
+        ...(createdFreshRemoteRepo ? { allowDivergedTarget: true } : {})
       })
 
       if (bundleApply.ok) {
@@ -283,11 +272,20 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       }
     }
 
-    if (syncedCount > 0) {
-      toast.success(
-        `Opened Claude on ${args.targetEnvironmentName} (${syncedCount} changed ${syncedCount === 1 ? 'file' : 'files'} synced)`,
-        { id: toastId }
-      )
+    const skippedOversizedCount = snapshot.skippedOversized?.length ?? 0
+    if (syncedCount > 0 || skippedOversizedCount > 0) {
+      const parts: string[] = []
+      if (syncedCount > 0) {
+        parts.push(`${syncedCount} ${syncedCount === 1 ? 'file' : 'files'} synced`)
+      }
+      if (skippedOversizedCount > 0) {
+        parts.push(
+          `${skippedOversizedCount} large/build ${skippedOversizedCount === 1 ? 'item' : 'items'} skipped`
+        )
+      }
+      toast.success(`Opened Claude on ${args.targetEnvironmentName} (${parts.join(', ')})`, {
+        id: toastId
+      })
     } else {
       toast.dismiss(toastId)
     }

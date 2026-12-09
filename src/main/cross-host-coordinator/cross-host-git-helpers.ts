@@ -8,6 +8,45 @@ const execFileAsync = promisify(execFile)
 const GIT_TIMEOUT_MS = 30_000
 const GIT_MAX_BUFFER = 32 * 1024 * 1024
 const SAFE_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template'])
+const UNTRACKED_HEAVY_DIR_NAMES = new Set([
+  'node_modules',
+  '.pnpm-store',
+  'bower_components',
+  'dist',
+  'build',
+  'out',
+  'target',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  '.turbo',
+  '.parcel-cache',
+  '.vite',
+  '.cache',
+  'coverage',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.venv',
+  'venv',
+  '.gradle',
+  'pods',
+  'deriveddata',
+  'carthage',
+  'cross-host-staged-updates'
+])
+const UNTRACKED_HEAVY_BINARY_EXTENSIONS = [
+  '.asar',
+  '.dmg',
+  '.pkg',
+  '.iso',
+  '.qcow2',
+  '.vmdk',
+  '.safetensors',
+  '.gguf',
+  '.onnx'
+]
 
 export type GitStatusChange = {
   path: string
@@ -121,8 +160,32 @@ export function isExcludedCrossHostSyncPath(relativePath: string): boolean {
   return false
 }
 
+export function isUntrackedHeavyArtifactPath(relativePath: string): boolean {
+  const normalized = relativePath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const parts = normalized.split('/').filter(Boolean)
+  if (parts.length === 0) {
+    return false
+  }
+  for (const rawSeg of parts) {
+    const seg = rawSeg.toLowerCase()
+    if (
+      UNTRACKED_HEAVY_DIR_NAMES.has(seg) ||
+      seg.startsWith('dist-') ||
+      seg.startsWith('out-') ||
+      seg.endsWith('.app') ||
+      seg.endsWith('.framework') ||
+      seg.endsWith('.xcarchive') ||
+      seg.endsWith('.dsym')
+    ) {
+      return true
+    }
+  }
+  const leaf = (parts.at(-1) ?? '').toLowerCase()
+  return UNTRACKED_HEAVY_BINARY_EXTENSIONS.some((ext) => leaf.endsWith(ext))
+}
+
 export function normalizeSafeRelativePath(relativePath: string): string {
-  const normalized = posix.normalize(relativePath.replace(/\\/g, '/')).replace(/^\/+/, '')
+  const normalized = posix.normalize(relativePath.replace(/\\/g, '/')).replace(/^\/+|\/+$/g, '')
   if (
     !normalized ||
     normalized === '.' ||

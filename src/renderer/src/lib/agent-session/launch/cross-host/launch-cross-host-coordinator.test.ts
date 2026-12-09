@@ -11,6 +11,7 @@ import {
   COORDINATOR_DOC_START,
   matchRemoteRepository,
   matchRemoteWorktree,
+  provisionScratchRemoteRepository,
   sanitizeCrossHostSlug
 } from './launch-cross-host-coordinator'
 
@@ -173,5 +174,67 @@ describe('launch-cross-host-coordinator', () => {
       relativePath: 'src/existing.ts',
       append: true
     })
+  })
+
+  it('provisions a remote scratch repository for local-only projects without a GitHub remote and validates all RPC schemas', async () => {
+    const calls: { method: string; params: unknown }[] = []
+    const callRemote: RemoteRpcCallFn = async <T>(_envId, method, params) => {
+      expect(Object.hasOwn(RPC_PARAMS_BY_METHOD, method)).toBe(true)
+      const schema = RPC_PARAMS_BY_METHOD[method as keyof typeof RPC_PARAMS_BY_METHOD]
+      if (schema) {
+        expect(() => schema.parse(params ?? {})).not.toThrow()
+      }
+      calls.push({ method, params })
+      if (method === 'repo.defaultCreateParent') {
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub returns RepoDefaultCreateParent reply shape.
+        return { ok: true, result: { parentPath: '/Users/happy/orca/projects' } as unknown as T }
+      }
+      if (method === 'repo.create') {
+        const req = params as { name: string; parentPath: string }
+        if (req.name === 'test') {
+          // Simulate targetNotEmpty on initial name, forcing repo.add adoption attempt then suffix fallback
+          // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub returns RepoCreateFailure shape.
+          return {
+            ok: true,
+            result: {
+              error: 'Folder test is not empty',
+              errorCode: 'targetNotEmpty'
+            } as unknown as T
+          }
+        }
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub returns created Repo candidate.
+        return {
+          ok: true,
+          result: {
+            repo: {
+              id: 'remote-scratch-1',
+              path: `${req.parentPath}/${req.name}`,
+              displayName: req.name
+            }
+          } as unknown as T
+        }
+      }
+      if (method === 'repo.add') {
+        return { ok: false, message: 'Not a valid git repository' }
+      }
+      throw new Error(`Unexpected RPC ${method}`)
+    }
+
+    const provisioned = await provisionScratchRemoteRepository({
+      targetEnvironmentId: '67a6278d-f4aa-460c-8c22-dd44f175ad89',
+      repoDisplayName: 'test',
+      localRepoId: '939e3062-a7a0-4905-9b74-9bd759d30618',
+      callRemote
+    })
+
+    expect(provisioned.createdFresh).toBe(true)
+    expect(provisioned.repo.id).toBe('remote-scratch-1')
+    expect(provisioned.repo.path).toBe('/Users/happy/orca/projects/test-939e3062')
+    expect(calls.map((c) => c.method)).toEqual([
+      'repo.defaultCreateParent',
+      'repo.create',
+      'repo.add',
+      'repo.create'
+    ])
   })
 })

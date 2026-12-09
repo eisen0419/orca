@@ -3,6 +3,8 @@ import { lazyZodSchema } from '../../schema/lazy-zod-schema'
 import { WorktreeSelector } from '../workspaces/worktree-query-params'
 
 export const CROSS_HOST_GIT_BUNDLE_MAX_BYTES = 50 * 1024 * 1024
+export const CROSS_HOST_SINGLE_FILE_MAX_BYTES = 5 * 1024 * 1024
+export const CROSS_HOST_MAX_FILE_WRITES = 2048
 
 export const CrossHostGitFileWriteSchema = lazyZodSchema(() =>
   z
@@ -64,6 +66,7 @@ export type CrossHostGitBundleSnapshotResult = {
   fileDelta: CrossHostGitFileDelta
   stagedPaths?: string[]
   skippedSecrets: string[]
+  skippedOversized?: string[]
 }
 
 export type CrossHostGitBundleApplyResult = {
