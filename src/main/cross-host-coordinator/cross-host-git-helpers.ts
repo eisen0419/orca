@@ -34,7 +34,8 @@ const UNTRACKED_HEAVY_DIR_NAMES = new Set([
   'pods',
   'deriveddata',
   'carthage',
-  'cross-host-staged-updates'
+  'cross-host-staged-updates',
+  '.orca-cross-host'
 ])
 const UNTRACKED_HEAVY_BINARY_EXTENSIONS = [
   '.asar',
@@ -148,7 +149,11 @@ export function isExcludedCrossHostSyncPath(relativePath: string): boolean {
   if (!name) {
     return true
   }
-  if (name === 'claude.local.md' || parts.includes('.git')) {
+  if (
+    name === 'claude.local.md' ||
+    parts.includes('.git') ||
+    parts.some((seg) => seg.toLowerCase() === '.orca-cross-host')
+  ) {
     return true
   }
   if ((name === '.env' || name.startsWith('.env.')) && !SAFE_ENV_TEMPLATES.has(name)) {

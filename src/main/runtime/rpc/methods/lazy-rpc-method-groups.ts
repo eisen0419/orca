@@ -253,7 +253,7 @@ export const DEFAULT_LAZY_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] = [
     async () => (await import('./workspaces/agent-activity-methods')).AGENT_ACTIVITY_METHODS
   ),
   group(
-    ['crossHostGitBundle.'],
+    ['crossHostGitBundle.', 'crossHostDelegate.', 'crossHostPairing.'],
     async () =>
       (await import('./cross-host/cross-host-git-bundle-methods')).CROSS_HOST_GIT_BUNDLE_METHODS
   ),

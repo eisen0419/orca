@@ -78,7 +78,10 @@ export function useNativeChatComposerCommandPicker(
     agentCommands,
     commandAvailable,
     sessionSkills,
-    mentionNameMatches: useNativeChatMentionNameMatches(room),
+    mentionNameMatches: useNativeChatMentionNameMatches(
+      room,
+      structuredTransport?.runtimeEnvironmentId ?? null
+    ),
     onPickerDemand: structuredTransport?.setCommandsMenuOpen,
     skillsChecking: structuredTransport?.commandsChecking === true,
     ...(!structuredTransport?.setCommandsMenuOpen && structuredTransport?.refreshCommands

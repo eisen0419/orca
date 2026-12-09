@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentReferenceNote,
+  agentReferenceToken,
+  hasCrossHostClientDelegateReferences,
   isPublicOrchestrationAddress,
+  parseCrossHostClientDelegateAddress,
   parseOrchestrationSpawnTargetAddress
 } from '../../../../shared/orchestration/mailbox/orchestration-agent-reference'
 import { getProjectIdentityKey } from '../../../../shared/project/host-setup/project-host-setup-projection'
 import { overlayRuntimeEnvironmentSidecar } from '../../../../shared/remote-runtime/host-store/runtime-environment-sidecar'
 import { isRuntimeHostKnownUnreachable } from '@/runtime/hosts/connections/runtime-host-connection-state'
+import { serializeNativeChatAgentReferences } from './composer/pickers/native-chat-agent-reference-send'
 import { buildCrossHostComposerAgentMentions } from './cross-host-composer-mentions'
 
 describe('cross-host Logical Shared Projects, @ mentions, worker_done coalescing, and alwaysOn flag', () => {
@@ -68,6 +72,73 @@ describe('cross-host Logical Shared Projects, @ mentions, worker_done coalescing
     expect(agentReferenceNote('codex · local', 'spawn:codex@local')).toContain(
       'orca orchestration worker-start --agent codex --task'
     )
+  })
+
+  it('routes @ mentions inside a remote Claude session exclusively to concrete client models with one-step zero-popup instructions', () => {
+    const entries = buildCrossHostComposerAgentMentions(
+      [{ id: 'env-mini', name: 'us-macmini', alwaysOn: true }],
+      {
+        activeRuntimeEnvironmentId: 'env-mini',
+        clientCatalog: {
+          machineName: 'EisenMacProBot',
+          agents: [
+            {
+              agent: 'codex',
+              label: 'Codex',
+              models: [
+                {
+                  id: 'gpt-6.2-astra',
+                  label: 'GPT-6.2-Astra',
+                  isDefault: true,
+                  defaultEffort: 'high'
+                },
+                { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol' }
+              ]
+            },
+            {
+              agent: 'antigravity',
+              label: 'Antigravity',
+              models: [
+                { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', isDefault: true }
+              ]
+            }
+          ]
+        }
+      }
+    )
+
+    // Must never emit ambiguous `spawn:*@local` or `spawn:*@us-macmini` inside the remote Claude tab
+    expect(entries.some((e) => e.reference.address.startsWith('spawn:'))).toBe(false)
+    expect(entries.map((e) => e.mention.name)).toEqual([
+      'Codex · GPT-6.2-Astra',
+      'Codex · GPT-6.2-Sol',
+      'Antigravity · Gemini 4 Carbon (High)'
+    ])
+
+    const codexRef = entries[0]!.reference
+    expect(codexRef.address).toBe('delegate:codex/gpt-6.2-astra#high@client')
+    expect(isPublicOrchestrationAddress(codexRef.address)).toBe(true)
+    expect(parseCrossHostClientDelegateAddress(codexRef.address)).toEqual({
+      agent: 'codex',
+      model: 'gpt-6.2-astra',
+      effort: 'high'
+    })
+
+    const token = agentReferenceToken(codexRef)
+    expect(hasCrossHostClientDelegateReferences(token)).toBe(true)
+    const serialized = serializeNativeChatAgentReferences(token, {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'nativeChatAgentReference', attrs: codexRef }]
+        }
+      ]
+    })
+    expect(serialized).toContain('node .orca-cross-host/delegate-local.mjs --agent codex')
+    expect(serialized).toContain('--model "gpt-6.2-astra"')
+    expect(serialized).toContain('--effort "high"')
+    expect(serialized).toContain('Do NOT run `orca orchestration worker-start --environment local`')
   })
 
   it('overlays alwaysOn from downgrade-safe sidecar and expires transient unreachable snapshots after 5 s', () => {

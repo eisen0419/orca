@@ -1,4 +1,4 @@
-import { serializeNativeChatAgentReferences } from '../pickers/native-chat-agent-reference-send'
+import { prepareAndSerializeNativeChatAgentReferences } from '../pickers/native-chat-agent-reference-send'
 import {
   readNativeChatReplyTarget,
   nativeChatReplyCustody,
@@ -142,11 +142,11 @@ export function useNativeChatStructuredComposerSend({
         (!hostCommand ||
           (structuredTransport.threadGoal && isStructuredAgentSessionGoalCommand(text)))
       ) {
-        text = serializeNativeChatAgentReferences(
+        text = await prepareAndSerializeNativeChatAgentReferences(
           submittedText,
-          submitted.document,
-          submitted.pastedTextFiles,
-          hostCommand ? 'goal' : 'message'
+          submitted,
+          hostCommand ? 'goal' : 'message',
+          structuredTransport
         )
       }
       // A reply is part of the message, quoted once here. Only a listed command (the chat's own or

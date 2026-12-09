@@ -3,11 +3,13 @@ import { promptLeafString } from '../editor/native-chat-prompt-document-text'
 import {
   agentReferenceNote,
   agentReferenceToken,
+  hasCrossHostClientDelegateReferences,
   isPublicOrchestrationAddress,
   mayHoldAgentReferences,
   printableAgentLabel,
   type OrchestrationAgentReference
 } from '../../../../../../shared/orchestration/mailbox/orchestration-agent-reference'
+import { ensureCrossHostDelegateBridgeForSend } from '@/lib/agent-session/launch/cross-host/cross-host-delegate-provision'
 import {
   projectNativeChatPastedText,
   projectNativeChatPastedTextParts
@@ -148,4 +150,28 @@ export function serializeNativeChatAgentReferences(
   return layout === 'goal'
     ? `${body.trimEnd()} ${notes.join(' ')}`
     : `${body}\n\n${notes.join('\n')}`
+}
+
+export async function prepareAndSerializeNativeChatAgentReferences(
+  text: string,
+  submitted: { document?: JSONContent; pastedTextFiles?: Readonly<Record<string, string>> },
+  layout: 'message' | 'goal' = 'message',
+  transport?: { runtimeEnvironmentId?: string | null; worktreeId?: string }
+): Promise<string> {
+  if (
+    transport?.runtimeEnvironmentId &&
+    transport.worktreeId &&
+    hasCrossHostClientDelegateReferences(text)
+  ) {
+    await ensureCrossHostDelegateBridgeForSend({
+      targetEnvironmentId: transport.runtimeEnvironmentId,
+      remoteWorktreeId: transport.worktreeId
+    })
+  }
+  return serializeNativeChatAgentReferences(
+    text,
+    submitted.document,
+    submitted.pastedTextFiles,
+    layout
+  )
 }

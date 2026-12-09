@@ -11,6 +11,7 @@ export type CrossHostRemoteRpcMethod =
   | RpcMethodName
   | 'crossHostGitBundle.snapshot'
   | 'crossHostGitBundle.apply'
+  | 'crossHostPairing.syncClientEndpoint'
 
 export type RemoteRpcCallFn = <T>(
   environmentId: string,

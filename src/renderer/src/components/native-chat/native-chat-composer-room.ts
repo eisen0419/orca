@@ -48,10 +48,11 @@ const EMPTY_AGENT_MENTIONS: readonly NativeChatRoomMention[] = []
 
 /** While a pickable member's name matches, an `@` query may hold spaces (`@eng n`). */
 export function useNativeChatMentionNameMatches(
-  ownRoom: NativeChatComposerRoom | undefined
+  ownRoom: NativeChatComposerRoom | undefined,
+  runtimeEnvironmentId?: string | null
 ): ((query: string) => boolean) | undefined {
   const botChatRoom = useContext(NativeChatBotChatRoomContext)
-  const crossHostAgents = useCrossHostComposerAgentMentions()
+  const crossHostAgents = useCrossHostComposerAgentMentions(runtimeEnvironmentId)
   const mentions = (ownRoom ?? botChatRoom)?.mentions
   const agents = !ownRoom || ownRoom.withFiles ? crossHostAgents.mentions : EMPTY_AGENT_MENTIONS
   return useMemo(() => {
@@ -76,15 +77,23 @@ export function useNativeChatComposerMentions(
   {
     caret: caretAt,
     notices = NO_NOTICES,
+    structuredTransport,
+    runtimeEnvironmentId: explicitRuntimeEnvironmentId,
+    structuredWorktreeId: explicitWorktreeId,
     ...files
   }: {
     terminalTabId: string
-    structuredWorktreeId: string | undefined
+    structuredWorktreeId?: string
+    runtimeEnvironmentId?: string | null
+    structuredTransport?: { worktreeId?: string; runtimeEnvironmentId?: string | null }
     caret?: number
     /** The composer's own notices; a picked chat that can't go adds its own. */
     notices?: readonly NativeChatComposerNotice[]
   }
 ) {
+  const runtimeEnvironmentId =
+    explicitRuntimeEnvironmentId ?? structuredTransport?.runtimeEnvironmentId ?? null
+  const structuredWorktreeId = explicitWorktreeId ?? structuredTransport?.worktreeId
   const t = useTranslate()
   const caret = caretAt ?? draft.length
   const { completeMention } = picker
@@ -93,7 +102,7 @@ export function useNativeChatComposerMentions(
   // Other chats list the owner's bots (a bot's own chat, its other bots); a group room brings its own members.
   const botChatRoom = useContext(NativeChatBotChatRoomContext)
   const chatPicker = useContext(NativeChatBotChatPickerContext)
-  const crossHostAgents = useCrossHostComposerAgentMentions()
+  const crossHostAgents = useCrossHostComposerAgentMentions(runtimeEnvironmentId)
   const room = ownRoom ?? botChatRoom
   const activeAgentMentions = useMemo(
     () => (!ownRoom || ownRoom.withFiles ? crossHostAgents.mentions : []),
@@ -124,6 +133,7 @@ export function useNativeChatComposerMentions(
   const fileQuery = query !== null && /\s/.test(query) ? null : query
   const workspaceFiles = useNativeChatMentionFiles({
     ...files,
+    structuredWorktreeId,
     query: room && !room.withFiles ? null : fileQuery
   })
   const ranked = useMemo(

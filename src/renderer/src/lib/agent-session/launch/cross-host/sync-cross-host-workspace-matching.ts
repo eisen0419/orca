@@ -13,7 +13,12 @@ export function isExcludedClientCrossHostPath(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/g, '/')
   const parts = normalized.split('/').filter(Boolean)
   const name = (parts.at(-1) ?? '').toLowerCase()
-  if (!name || name === 'claude.local.md' || parts.includes('.git')) {
+  if (
+    !name ||
+    name === 'claude.local.md' ||
+    parts.includes('.git') ||
+    parts.some((seg) => seg.toLowerCase() === '.orca-cross-host')
+  ) {
     return true
   }
   if ((name === '.env' || name.startsWith('.env.')) && !SAFE_ENV_TEMPLATES.has(name)) {

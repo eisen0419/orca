@@ -34,6 +34,7 @@ import {
   provisionScratchRemoteRepository,
   syncManagedClaudeLocalCoordinatorDoc
 } from './cross-host-stock-file-sync'
+import { provisionCrossHostDelegateBridge } from './cross-host-delegate-provision'
 
 export {
   buildManagedClaudeLocalCoordinatorDoc,
@@ -203,18 +204,29 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       }
     }
 
-    const localStatus = await window.api.runtime.getStatus().catch(() => null)
+    const [localStatus, preparedBridge] = await Promise.all([
+      window.api.runtime.getStatus().catch(() => null),
+      provisionCrossHostDelegateBridge({
+        targetEnvironmentId: args.targetEnvironmentId,
+        remoteWorktreeSelector,
+        localWorktreeId: args.localWorktreeId,
+        callRemote: callRemoteRuntime,
+        force: true
+      }).catch(() => null)
+    ])
     await syncManagedClaudeLocalCoordinatorDoc({
       targetEnvironmentId: args.targetEnvironmentId,
       remoteWorktreeSelector,
       context: {
         remoteServerName: args.targetEnvironmentName,
-        localMachineName: localStatus?.machineName || 'local desktop',
-        localRuntimeId: localStatus?.runtimeId ?? null,
+        localMachineName:
+          preparedBridge?.machineName || localStatus?.machineName || 'local desktop',
+        localRuntimeId: preparedBridge?.runtimeId ?? localStatus?.runtimeId ?? null,
         localRepoId: snapshot.repoId,
         localRepoName: repoDisplayName,
         localWorktreePath: snapshot.worktreePath,
-        localBranch: snapshot.branch
+        localBranch: snapshot.branch,
+        ...(preparedBridge?.agents ? { clientAgents: preparedBridge.agents } : {})
       },
       callRemote: callRemoteRuntime
     })

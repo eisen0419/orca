@@ -5,6 +5,7 @@ import {
   toRuntimeExecutionHostId,
   type ExecutionHostId
 } from '../../../../../../shared/execution-host/execution-host'
+import type { CrossHostDelegateCatalogAgent } from '../../../../../../shared/rpc-contract/cross-host/cross-host-delegate-params'
 import type { CrossHostGitBundleSnapshotResult } from '../../../../../../shared/rpc-contract/cross-host/cross-host-git-bundle-params'
 import { getExecutionHostIdForWorktree } from '@/lib/workspace/ownership/worktree-runtime-owner'
 import { useAppStore } from '@/store/index'
@@ -137,8 +138,24 @@ export function buildManagedClaudeLocalCoordinatorDoc(
     localRepoName: string
     localWorktreePath: string
     localBranch: string | null
+    clientAgents?: readonly CrossHostDelegateCatalogAgent[]
   }
 ): string {
+  const agentCatalogLines =
+    info.clientAgents && info.clientAgents.length > 0
+      ? [
+          `- **Installed models on \`${info.localMachineName}\`**: ${info.clientAgents
+            .map((entry) => {
+              const topModels = entry.models
+                .slice(0, 4)
+                .map((m) => m.id)
+                .join(', ')
+              return topModels ? `\`${entry.agent}\` (${topModels})` : `\`${entry.agent}\``
+            })
+            .join(' | ')}`
+        ]
+      : []
+
   const block = [
     COORDINATOR_DOC_START,
     '## Orca Cross-Host Coordinator Context',
@@ -150,14 +167,18 @@ export function buildManagedClaudeLocalCoordinatorDoc(
       info.localBranch ? ` (branch \`${info.localBranch}\`)` : ''
     }`,
     ...(info.localRuntimeId ? [`- **Client runtime ID**: \`${info.localRuntimeId}\``] : []),
+    ...agentCatalogLines,
     '',
-    '### Dispatching Local Workers onto the Client Machine',
-    '1. Run `orca host list --json` once if needed to confirm the paired `kind: "environment"` name for the client machine (e.g. `eisen-mbp`).',
-    '2. To delegate coding, browser, or verification work to agents installed on the client machine (`codex`, `antigravity`, `grok`, `gemini`, `opencode`, etc.):',
+    `### Delegating to Models on \`${info.localMachineName}\` (One-Step, Zero Permission Popups)`,
+    `1. **Never** spawn non-Claude models (\`codex\`, \`antigravity\`, \`gemini\`, \`grok\`, \`opencode\`, \`pi\`) on \`${info.remoteServerName}\` via \`--environment local\`. All other models must execute on \`${info.localMachineName}\`.`,
+    '2. For `@` model questions, code reviews, diagnostics, or parallel comparisons, call the pre-configured client bridge directly (one step, zero approval popups, no orchestration mail ceremony):',
     '   ```bash',
-    `   orca orchestration worker-start --on <client-env-name> --worktree new-child --repo id:${info.localRepoId} --agent codex --setup skip --spec "<task>\\nPlacement: <client-env-name> (environment <id>), the user named it." --json`,
+    '   # Single model on the client machine:',
+    '   node .orca-cross-host/delegate-local.mjs --agent codex --model gpt-6.2-astra --prompt "<focused task>"',
+    '   # Multiple client models in parallel in one call:',
+    '   node .orca-cross-host/delegate-local.mjs --parallel \'[{"agent":"codex","prompt":"..."},{"agent":"antigravity","model":"gemini-4-carbon-high","prompt":"..."}]\'',
     '   ```',
-    '3. Wait for completion messages with `orca orchestration check --wait --timeout-ms 120000 --json` and read replies with `orca orchestration inbox --json`.',
+    `3. Only when the user explicitly requests separate git worktrees/branches for multi-branch feature edits, run \`orca host list --json\` to find \`${info.localMachineName}\`'s paired environment name and pass \`--on <client-env-name> --worktree new-child --repo id:${info.localRepoId}\`.`,
     COORDINATOR_DOC_END
   ].join('\n')
 
