@@ -1,4 +1,3 @@
-import { resolveRemoteFailureExternalUrl } from '../../../../../shared/browser/navigation/browser-url'
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '@/store/index'
 import '../../../../../shared/remote-runtime/protocol/protocol-version'
@@ -341,8 +340,8 @@ export function RemoteBrowserPagePane({
           pageMenuDeps={{ ...remotePageTarget, enqueueRemoteInput }}
           actions={{
             edit: runRemoteEditCommand,
-            // The server's loopback address would open this machine's, not the page's.
-            externalUrl: resolveRemoteFailureExternalUrl,
+            // Omit OS default browser action so links inside remote streamed pages never open on this desktop.
+            externalUrl: () => null,
             goBack: () => void runRemoteNavigation('browser.back'),
             goForward: () => void runRemoteNavigation('browser.forward'),
             reload: () => void runRemoteNavigation('browser.reload')

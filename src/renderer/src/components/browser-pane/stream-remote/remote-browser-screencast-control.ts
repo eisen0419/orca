@@ -10,8 +10,9 @@ import type { RemoteBrowserRpcCall } from './remote-browser-page-session'
 import { remoteBrowserStreamUnsupportedError } from './remote-browser-stream-errors'
 import type { RemoteBrowserViewportSize } from './remote-browser-stream-tokens'
 
+// 2ms tail flush cuts 30ms of idle ACK latency on high-RTT links while still coalescing synchronous bursts.
 const ACK_COALESCE_FRAMES = 2
-const ACK_COALESCE_MS = 32
+const ACK_COALESCE_MS = 2
 
 export async function assertRemoteBrowserScreencastSupported(args: {
   environmentId: string

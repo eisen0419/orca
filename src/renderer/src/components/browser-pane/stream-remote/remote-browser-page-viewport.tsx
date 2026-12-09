@@ -17,7 +17,6 @@ import type {
   BrowserPage as BrowserPageState
 } from '../../../../../shared/browser/workspaces/browser-workspace-types'
 import type { RemoteBrowserPageHandle } from '@/store/slices/browser/browser-slice-contract'
-import { resolveRemoteFailureExternalUrl } from '../../../../../shared/browser/navigation/browser-url'
 import type { BrowserScreencastFrameMetadata } from '../../../../../shared/browser/screencast/browser-screencast-protocol'
 import type { BrowserScreencastPointer } from '../../../../../shared/browser/runtime/runtime-browser-contracts'
 import {
@@ -178,7 +177,7 @@ export function RemoteBrowserPageViewport({
   const loadError =
     browserTab.loadError ?? resolveActiveBrowserLoadFailure(standingFailure, browserTab.url)
   const remoteFailureUrl = loadError?.validatedUrl ?? browserTab.url
-  const remoteFailureExternalUrl = resolveRemoteFailureExternalUrl(remoteFailureUrl)
+  const remoteFailureExternalUrl: string | null = null
   const showRemoteFailureOverlay = Boolean(loadError) && !isBlankBrowserUrl(remoteFailureUrl)
   const phoneDriven = pageDriver?.driver.kind === 'mobile'
   const showNewTabPage = shouldShowRemoteBrowserNewTabPage(

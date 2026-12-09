@@ -5,7 +5,6 @@ import { EMULATOR_SHARED_WORKSPACE_STREAM_CAPABILITY } from '../../../../../../s
 import { sharedBotHostFor } from '@/runtime/hosts/shared-bot-hosts/shared-bot-host-catalog'
 import { isPairedWebClientWindow } from '../../../../app-shell/chrome/desktop-window-chrome'
 import { runtimeEnvironmentIdOrLocalUnlessTwin } from '../../ownership/worktree-runtime-owner'
-import { expectsBrowserClientHosting } from '../../../../../../shared/browser/client-hosting/browser-client-hosting-eligibility'
 import { getOrcadSshDeployment } from '../../../../../../shared/remote-runtime/host-catalog/runtime-environments'
 import type { PublicKnownRuntimeEnvironment } from '../../../../../../shared/remote-runtime/host-catalog/runtime-environments'
 import type { RuntimeStatus } from '../../../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
@@ -122,8 +121,11 @@ function creationPolicyForRuntime(
   statuses: RuntimeStatuses
 ): ClientCreationActionPolicy {
   const runtimeStatus = runtimeEnvironmentId ? hostStatusOf(statuses, runtimeEnvironmentId) : null
-
-  return resolveClientCreationActionPolicy({
+  const environment = runtimeEnvironmentId
+    ? state.runtimeEnvironments?.find((entry) => entry.id === runtimeEnvironmentId)
+    : undefined
+  const isSshDeployment = Boolean(environment && getOrcadSshDeployment(environment))
+  const policy = resolveClientCreationActionPolicy({
     surface: isPairedWebClientWindow() ? 'paired-web' : 'electron',
     runtimeStatus,
     floatingWorkspace,
@@ -134,6 +136,19 @@ function creationPolicyForRuntime(
       runtimeEnvironmentId !== null &&
       sharedBotHostFor({ kind: 'environment', environmentId: runtimeEnvironmentId }) !== null
   })
+  // Paired remote Orca runtimes never silently fall back to local desktop <webview> rendering.
+  if (runtimeEnvironmentId !== null && !isSshDeployment && !isPairedWebClientWindow()) {
+    const canStream =
+      runtimeStatus === null ||
+      runtimeStatus.capabilities?.includes(BROWSER_SCREENCAST_RUNTIME_CAPABILITY) === true
+    return {
+      ...policy,
+      'managed-browser': canStream
+        ? { state: 'enabled', provider: 'paired-runtime' }
+        : { state: 'hidden', reason: RUNTIME_BROWSER_UNAVAILABLE_MESSAGE }
+    }
+  }
+  return policy
 }
 
 type RuntimeBrowserHostingStatuses = ReadonlyMap<
@@ -158,8 +173,8 @@ export type RuntimeBrowserHostingState = {
 export function runtimeHostsPagesOnThisDesktop(
   state: RuntimeBrowserHostingState,
   runtimeEnvironmentId: string,
-  statuses: RuntimeBrowserHostingStatuses = readAppRuntimeStatuses(),
-  preference?: BrowserClientHostPlacementPreference
+  _statuses: RuntimeBrowserHostingStatuses = readAppRuntimeStatuses(),
+  _preference?: BrowserClientHostPlacementPreference
 ): boolean {
   if (isPairedWebClientWindow()) {
     return false
@@ -168,13 +183,8 @@ export function runtimeHostsPagesOnThisDesktop(
   if (environment && getOrcadSshDeployment(environment)) {
     return false
   }
-  const status = hostStatusOf(statuses, runtimeEnvironmentId)
-  return expectsBrowserClientHosting({
-    enabled: state.settings?.browserClientHostedRemoteEnabled !== false,
-    preference,
-    deviceScope: status?.deviceScope,
-    capabilities: status?.capabilities
-  })
+  // Paired remote hosts always render browser pages server-side to isolate local device fingerprints.
+  return false
 }
 
 export function assertClientCreationActionAvailable(

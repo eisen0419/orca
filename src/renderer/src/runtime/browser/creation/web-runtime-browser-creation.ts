@@ -77,7 +77,7 @@ export async function createWebRuntimeSessionBrowserTabOnHost(
     }
     stageWebRuntimeBrowserCreation(context)
     stagedPageId = context.staged?.pageId
-    const placementPreference = args.placementPreference ?? 'auto'
+    const placementPreference = args.placementPreference === 'client' ? 'client' : 'server'
     let placement: BrowserPageCreationPlacement = { kind: 'server' }
     // Always probe live placement: cached pre-upgrade capabilities can pin capable pairs to server placement for a catalog TTL. Incapable/unreachable hosts pay an extra round-trip (up to 15s), then create and any non-definitive-failure cleanup.
     if (placementPreference !== 'server') {

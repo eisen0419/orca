@@ -187,15 +187,18 @@ function executeHttpLink(
     prefersOrca,
     state?.settings?.openLinksInAppModifierInverts === true
   )
-  const wantsOrca =
-    !forceSystemBrowser &&
-    !modifier.wantsSystemBrowser &&
-    Boolean(worktreeId) &&
-    (forceInApp || prefersOrca || modifier.wantsOrca)
+  const isPairedRuntimeSource =
+    effectiveSourceOwner?.kind === 'runtime' || (!effectiveSourceOwner && remoteRuntimeActive)
+  const wantsOrca = isPairedRuntimeSource
+    ? Boolean(worktreeId)
+    : !forceSystemBrowser &&
+      !modifier.wantsSystemBrowser &&
+      Boolean(worktreeId) &&
+      (forceInApp || prefersOrca || modifier.wantsOrca)
 
   if (
     wantsOrca &&
-    allowRemoteInApp &&
+    (allowRemoteInApp || isPairedRuntimeSource) &&
     worktreeId &&
     (effectiveSourceOwner?.kind === 'runtime' ||
       effectiveSourceOwner?.kind === 'ssh' ||
@@ -220,9 +223,11 @@ function executeHttpLink(
         intent: { kind: 'url' },
         ...fields,
         linkContext: { linkIntent: null, ...opts.linkContext, canReveal: reveal.canReveal },
-        ...(opts.allowClientBrowserFallback ? { allowClientBrowserFallback: true } : {}),
+        ...(opts.allowClientBrowserFallback && !isPairedRuntimeSource
+          ? { allowClientBrowserFallback: true }
+          : {}),
         // Why: only links that already open in Orca may use a "This device" SSH host's desktop tab.
-        ...(openLinksInApp ? { allowSshDeviceBrowser: true } : {}),
+        ...(openLinksInApp && !isPairedRuntimeSource ? { allowSshDeviceBrowser: true } : {}),
         ...(effectiveSourceOwner?.kind === 'runtime'
           ? { expectedRuntimeEnvironmentId: effectiveSourceOwner.runtimeEnvironmentId }
           : effectiveSourceOwner?.kind === 'ssh'
@@ -237,6 +242,12 @@ function executeHttpLink(
       )
       return 'orca-browser'
     }
+    return 'none'
+  }
+
+  // Never fall through to this desktop's OS browser for paired remote runtime links.
+  if (isPairedRuntimeSource) {
+    showBrowserOpenFailure(null)
     return 'none'
   }
 

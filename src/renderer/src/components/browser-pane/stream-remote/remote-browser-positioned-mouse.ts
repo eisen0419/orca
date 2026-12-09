@@ -1,5 +1,9 @@
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
-import { observedRuntimeEnvironmentRuntimeId } from '@/runtime/rpc/compatibility/runtime-compatibility-cache'
+import {
+  observedRuntimeEnvironmentRuntimeId,
+  peekRuntimeEnvironmentCapability
+} from '@/runtime/rpc/compatibility/runtime-compatibility-cache'
+import { BROWSER_MOUSE_CLICK_EXPECT_URL_CAPABILITY } from '../../../../../shared/browser/runtime/browser-runtime-capabilities'
 import type {
   RemoteBrowserImagePoint,
   RemoteBrowserRuntimeTarget
@@ -14,6 +18,21 @@ const positionedWheelSupportByHost = new Map<string, boolean>()
 
 function hostRuntimeCacheKey(environmentId: string): string {
   return `${environmentId}:${observedRuntimeEnvironmentRuntimeId(environmentId) ?? ''}`
+}
+
+function hostSupportsInlinePositionedPointer(
+  cache: Map<string, boolean>,
+  cacheKey: string,
+  environmentId: string
+): boolean {
+  const cached = cache.get(cacheKey)
+  if (cached !== undefined) {
+    return cached
+  }
+  return (
+    peekRuntimeEnvironmentCapability(environmentId, BROWSER_MOUSE_CLICK_EXPECT_URL_CAPABILITY) ===
+    true
+  )
 }
 
 function isPositionedResult(result: unknown): boolean {
@@ -38,7 +57,13 @@ export async function sendPositionedMouseButtonRpc(args: {
   const { target, method, worktree, pageId, point, button, modifiers, onBeforeButton } = args
   const base = { worktree, page: pageId }
   const cacheKey = hostRuntimeCacheKey(target.environmentId)
-  if (positionedButtonSupportByHost.get(cacheKey) !== true) {
+  if (
+    !hostSupportsInlinePositionedPointer(
+      positionedButtonSupportByHost,
+      cacheKey,
+      target.environmentId
+    )
+  ) {
     await callRuntimeRpc(target, 'browser.mouseMove', { ...base, ...point }, MOUSE_RPC_OPTIONS)
   }
   onBeforeButton?.()
@@ -62,7 +87,13 @@ export async function sendPositionedMouseWheelRpc(args: {
   const { target, worktree, pageId, point, dx, dy } = args
   const base = { worktree, page: pageId }
   const cacheKey = hostRuntimeCacheKey(target.environmentId)
-  if (positionedWheelSupportByHost.get(cacheKey) !== true) {
+  if (
+    !hostSupportsInlinePositionedPointer(
+      positionedWheelSupportByHost,
+      cacheKey,
+      target.environmentId
+    )
+  ) {
     await callRuntimeRpc(target, 'browser.mouseMove', { ...base, ...point }, MOUSE_RPC_OPTIONS)
   }
   const result = await callRuntimeRpc(

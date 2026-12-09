@@ -8,7 +8,7 @@ import type {
 const MOTION_FRAME_GAP_MS = 100
 // The page counts as still once no live frame came for this long.
 const MOTION_QUIET_MS = 150
-const MOTION_QUALITY = 50
+const MOTION_QUALITY = 78
 // Page.startScreencast's smallest useful cap, as the budget normalizer clamps it.
 const MOTION_MIN_WIDTH = 320
 const MOTION_MIN_HEIGHT = 240
@@ -79,8 +79,8 @@ export function createBrowserScreencastMotionQuality(deps: {
         return
       }
       lowered = {
-        maxWidth: Math.max(MOTION_MIN_WIDTH, Math.ceil(imageSize.width / 2)),
-        maxHeight: Math.max(MOTION_MIN_HEIGHT, Math.ceil(imageSize.height / 2))
+        maxWidth: Math.max(MOTION_MIN_WIDTH, Math.ceil(imageSize.width * 0.75)),
+        maxHeight: Math.max(MOTION_MIN_HEIGHT, Math.ceil(imageSize.height * 0.75))
       }
       applyLowered()
       deps.restartScreencast()

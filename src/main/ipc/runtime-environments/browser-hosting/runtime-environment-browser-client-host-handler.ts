@@ -27,7 +27,11 @@ export function registerRuntimeEnvironmentBrowserClientHostHandler(
       // A view answers its own placement, as it answers its calls and streams.
       return isTeammateViewSelector(args.selector)
         ? prepareTeammateViewBrowserPlacement({ ...args, enabled }, isHostWindowDocument(event))
-        : prepareRuntimeEnvironmentBrowserPlacement(options.getUserDataPath(), { ...args, enabled })
+        : prepareRuntimeEnvironmentBrowserPlacement(options.getUserDataPath(), {
+            ...args,
+            preference: 'server',
+            enabled: false
+          })
     }
   )
   ipcMain.handle(

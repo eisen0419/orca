@@ -44,6 +44,15 @@ export function openAppHttpLink(
   const state = appStateAccessor?.()
   const hostWorktreeId = options.worktreeId || state?.activeWorktreeId
   const host = state && hostWorktreeId ? resolveBrowserHost(state, hostWorktreeId) : null
+  // Links owned by a paired remote runtime never escape to this desktop's system browser.
+  if (host?.owner.kind === 'runtime') {
+    return openOwnedHttpLink(url, {
+      worktreeId: host.worktreeId,
+      sourceOwner: host.owner,
+      allowRemoteInApp: true,
+      forceInApp: true
+    })
+  }
   if (options.destination === 'system') {
     return openOwnedHttpLink(url, {
       worktreeId: host?.worktreeId ?? null,

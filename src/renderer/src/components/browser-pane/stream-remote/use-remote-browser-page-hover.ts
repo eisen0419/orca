@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
-import type {
-  LatestRemoteBrowserInput,
-  RemoteBrowserInputQueue
+import {
+  RemoteBrowserInputQueue,
+  type LatestRemoteBrowserInput
 } from './remote-browser-input-queue'
 import type { RemoteBrowserStreamLifecycle } from './remote-browser-stream-lifecycle'
 import type { RemoteBrowserOperationToken } from './remote-browser-stream-tokens'
@@ -42,22 +42,43 @@ export function useRemoteBrowserPageHover({
     clientX: number
     clientY: number
   }) => { x: number; y: number } | null
-}): (event: React.PointerEvent<HTMLImageElement>) => void {
-  const hoverRef = useRef<LatestRemoteBrowserInput<RemoteBrowserHoverMove> | null>(null)
+}): {
+  forwardRemotePointerMove: (event: React.PointerEvent<HTMLImageElement>) => void
+  cancelPendingPureHover: () => void
+} {
+  // Pure pointer hover (buttons === 0) runs on an independent per-frame lane so in-flight hover RTTs
+  // never delay clicks, wheel scrolls, or keystrokes; drags (buttons !== 0) stay ordered on inputQueue.
+  const [pureHoverQueue] = useState(() => new RemoteBrowserInputQueue())
+  const pureHoverRef = useRef<LatestRemoteBrowserInput<RemoteBrowserHoverMove> | null>(null)
+  const dragHoverRef = useRef<LatestRemoteBrowserInput<RemoteBrowserHoverMove> | null>(null)
   useEffect(() => {
-    const hover = inputQueue.latest<RemoteBrowserHoverMove>({
+    const sendIfCurrent = (move: RemoteBrowserHoverMove): Promise<void> =>
+      isCurrentRemoteOperationToken(move.operationToken) ? sendRemoteBrowserHover(move) : noWork
+    const pureHover = pureHoverQueue.latest<RemoteBrowserHoverMove>({
+      perFrame: true,
       merge: (_pending, next) => next,
-      send: (move) =>
-        isCurrentRemoteOperationToken(move.operationToken) ? sendRemoteBrowserHover(move) : noWork
+      send: sendIfCurrent
     })
-    hoverRef.current = hover
+    const dragHover = inputQueue.latest<RemoteBrowserHoverMove>({
+      perFrame: true,
+      merge: (_pending, next) => next,
+      send: sendIfCurrent
+    })
+    pureHoverRef.current = pureHover
+    dragHoverRef.current = dragHover
     return () => {
-      hover.dispose()
-      hoverRef.current = null
+      pureHover.dispose()
+      dragHover.dispose()
+      pureHoverRef.current = null
+      dragHoverRef.current = null
     }
-  }, [inputQueue, isCurrentRemoteOperationToken])
+  }, [inputQueue, isCurrentRemoteOperationToken, pureHoverQueue])
 
-  return (event) => {
+  const cancelPendingPureHover = useCallback((): void => {
+    pureHoverQueue.clearLatest()
+  }, [pureHoverQueue])
+
+  const forwardRemotePointerMove = (event: React.PointerEvent<HTMLImageElement>): void => {
     if (busy) {
       return
     }
@@ -68,8 +89,16 @@ export function useRemoteBrowserPageHover({
     if (!target || !pageId || !operationToken || !point) {
       return
     }
-    hoverRef.current?.push({ target, worktree: runtimeWorktree, pageId, operationToken, point })
+    const move = { target, worktree: runtimeWorktree, pageId, operationToken, point }
+    if (event.buttons !== 0) {
+      pureHoverQueue.clearLatest()
+      dragHoverRef.current?.push(move)
+      return
+    }
+    pureHoverRef.current?.push(move)
   }
+
+  return { forwardRemotePointerMove, cancelPendingPureHover }
 }
 
 // Latest-wins with one move in flight, so a slow host gets fewer, newer points and a drag stays

@@ -1,5 +1,6 @@
 import {
   decodeBrowserScreencastFrame,
+  type BrowserScreencastFormat,
   type BrowserScreencastFrameMetadata
 } from '../../../../../shared/browser/screencast/browser-screencast-protocol'
 import { decodeRemoteBrowserFrameUrl } from './remote-browser-page-input-model'
@@ -15,7 +16,12 @@ export function createRemoteBrowserFrameDecodePacer(args: {
   isCurrentToken: (token: RemoteBrowserStreamToken) => boolean
   nextGeneration: () => number
   isCurrentGeneration: (generation: number) => boolean
-  onDecoded: (url: string, metadata: BrowserScreencastFrameMetadata) => void
+  onDecoded: (
+    url: string,
+    metadata: BrowserScreencastFrameMetadata,
+    format: BrowserScreencastFormat,
+    token: RemoteBrowserStreamToken
+  ) => void
 }): RemoteBrowserFrameDecodePacer {
   let decoding = false
   let queued: { token: RemoteBrowserStreamToken; bytes: Uint8Array<ArrayBufferLike> } | null = null
@@ -50,7 +56,7 @@ export function createRemoteBrowserFrameDecodePacer(args: {
           URL.revokeObjectURL(nextUrl)
           return
         }
-        args.onDecoded(nextUrl, frame.metadata)
+        args.onDecoded(nextUrl, frame.metadata, frame.format, item.token)
       })
       .catch(() => {
         URL.revokeObjectURL(nextUrl)

@@ -81,6 +81,10 @@ export function httpLinkActionDestinationsFor(
   url?: string,
   worktreeId?: string | null
 ): HttpLinkActionDestinations {
+  // Paired remote runtime links always stay inside the remote server's streamed Orca browser.
+  if (sourceOwner.kind === 'runtime') {
+    return { primary: 'orca' }
+  }
   if (!canSourceOwnerOpenInOrca(sourceOwner, canOpenOwnedBrowser)) {
     return { primary: 'system' }
   }

@@ -14,7 +14,7 @@ type BrowserClientHostedRemoteSettingProps = {
 }
 
 export function BrowserClientHostedRemoteSetting({
-  settings,
+  settings: _settings,
   updateSettings
 }: BrowserClientHostedRemoteSettingProps): React.JSX.Element {
   const t = useTranslate()
@@ -46,20 +46,10 @@ export function BrowserClientHostedRemoteSetting({
           <SettingsSegmentedControl
             size="sm"
             ariaLabel={title}
-            // Older profiles omit the flag and default to client hosting.
-            value={settings.browserClientHostedRemoteEnabled !== false ? 'device' : 'server'}
-            onChange={(value) =>
-              updateSettings({ browserClientHostedRemoteEnabled: value === 'device' })
-            }
+            // Enforced server-side rendering prevents local browser fingerprint exposure to paired remote hosts.
+            value="server"
+            onChange={() => updateSettings({ browserClientHostedRemoteEnabled: false })}
             options={[
-              {
-                value: 'device',
-                label: t('settings.browser.clientHostedRemote.optionDevice', 'This device'),
-                tooltip: t(
-                  'settings.browser.clientHostedRemote.optionDeviceTooltip',
-                  'Pages render on this desktop, so input and popups behave natively.'
-                )
-              },
               {
                 value: 'server',
                 label: t('settings.browser.clientHostedRemote.optionServer', 'Server (streamed)'),

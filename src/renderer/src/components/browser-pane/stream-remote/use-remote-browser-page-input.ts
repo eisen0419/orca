@@ -132,6 +132,17 @@ export function useRemoteBrowserPageInput(input: RemoteBrowserPageInputParams): 
     })
   }
 
+  const { forwardRemotePointerMove, cancelPendingPureHover } = useRemoteBrowserPageHover({
+    busy,
+    inputQueue,
+    runtimeTarget,
+    lifecycle,
+    runtimeWorktree,
+    createRemoteOperationToken,
+    isCurrentRemoteOperationToken,
+    getRemoteImagePoint
+  })
+
   const handleRemotePointerDown = (event: React.PointerEvent<HTMLImageElement>): void => {
     if (busy) {
       return
@@ -175,6 +186,7 @@ export function useRemoteBrowserPageInput(input: RemoteBrowserPageInputParams): 
       }
     }
     setPaneNotice(null)
+    cancelPendingPureHover()
     enqueueRemoteInput(async () => {
       if (!isCurrentRemoteOperationToken(operationToken)) {
         return
@@ -265,17 +277,6 @@ export function useRemoteBrowserPageInput(input: RemoteBrowserPageInputParams): 
     setPaneNotice,
     closeSelectPopupForPageInput,
     readSelectPopupAfterKey
-  })
-
-  const forwardRemotePointerMove = useRemoteBrowserPageHover({
-    busy,
-    inputQueue,
-    runtimeTarget,
-    lifecycle,
-    runtimeWorktree,
-    createRemoteOperationToken,
-    isCurrentRemoteOperationToken,
-    getRemoteImagePoint
   })
 
   const handleRemotePointerMove = (event: React.PointerEvent<HTMLImageElement>): void => {

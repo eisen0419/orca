@@ -117,7 +117,7 @@ export async function openRemoteBrowserScreencastStream(
         worktree: request.worktree,
         page: request.pageId,
         format: 'jpeg',
-        quality: 70,
+        quality: 90,
         maxWidth: 3840,
         maxHeight: 2160,
         viewportWidth: request.viewportSize?.width,

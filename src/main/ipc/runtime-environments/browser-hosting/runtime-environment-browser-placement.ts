@@ -21,8 +21,9 @@ export async function prepareRuntimeEnvironmentBrowserPlacement(
   const placement = await prepareBrowserClientHostPlacement({
     selector: initialEnvironment.id,
     expectedPairingRevision: args.expectedPairingRevision,
-    preference: args.preference,
-    enabled: args.enabled,
+    // Paired remote environments always render on the remote host to preserve strict fingerprint isolation.
+    preference: 'server',
+    enabled: false,
     resolveEnvironment: async (selector) => await resolveEnvironment(userDataPath, selector),
     getStatus: async (environmentId) => {
       requireConnected(environmentId)

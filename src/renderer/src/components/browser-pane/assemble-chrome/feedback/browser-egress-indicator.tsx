@@ -39,12 +39,14 @@ function runtimeHostLabel(
 /** Use the shared globe slot to expose egress location because local and remotely routed pages otherwise look identical. */
 function EgressIndicatorButton({
   icon,
+  badgeLabel,
   egress,
   description,
   detail,
   settingsSectionId
 }: {
   icon: React.ReactNode
+  badgeLabel?: string
   egress: 'ssh' | 'local' | 'remote'
   description: string
   detail: string
@@ -62,7 +64,11 @@ function EgressIndicatorButton({
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+              className={
+                badgeLabel
+                  ? 'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-muted/80 px-1.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
+                  : 'shrink-0 text-muted-foreground transition-colors hover:text-foreground'
+              }
               aria-label={description}
               data-testid="ssh-egress-indicator"
               data-egress={egress}
@@ -70,6 +76,7 @@ function EgressIndicatorButton({
               onClick={(event) => event.stopPropagation()}
             >
               {icon}
+              {badgeLabel ? <span className="max-w-28 truncate">{badgeLabel}</span> : null}
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
@@ -245,7 +252,8 @@ export function RemoteRuntimeEgressIndicator({
   }
   return (
     <EgressIndicatorButton
-      icon={<Server className="size-3.5" />}
+      icon={<Server className="size-3.5 shrink-0" />}
+      badgeLabel={presentation === 'streamed' ? hostLabel : undefined}
       egress="remote"
       description={copy.description}
       detail={copy.detail}

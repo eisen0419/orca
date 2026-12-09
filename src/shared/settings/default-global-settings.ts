@@ -205,7 +205,7 @@ export function buildDefaultSettings(args: {
     // Why: Orca-first keeps core shortcuts working from a focused terminal; TUI-ownership users opt in.
     terminalShortcutPolicy: 'orca-first',
     floatingTerminalEnabled: false,
-    browserClientHostedRemoteEnabled: true,
+    browserClientHostedRemoteEnabled: false,
     antigravityServerAutoUpdateEnabled: true,
     floatingTerminalDefaultedForAllUsers: true,
     floatingTerminalCwd: '~',

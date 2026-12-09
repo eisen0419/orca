@@ -21,6 +21,7 @@ import type {
   RemoteBrowserStreamBridge
 } from './remote-browser-page-input-model'
 import { RemoteBrowserCssViewportSync } from './remote-browser-css-viewport-sync'
+import { useRemoteBrowserLosslessSettle } from './remote-browser-lossless-settle'
 
 export function useRemoteBrowserPageStream({
   activeRuntimeEnvironmentId,
@@ -219,58 +220,55 @@ export function useRemoteBrowserPageStream({
   ])
 
   const { commitDecodedFrame, pendingFrameDecodeRef } = frameState
+  const losslessSettleRef = useRemoteBrowserLosslessSettle({
+    lifecycle,
+    runtimeTargetRef,
+    runtimeWorktreeRef,
+    imageRef,
+    commitDecodedFrame
+  })
   const syncRemoteViewportRef = useRef(syncRemoteViewport)
   useLayoutEffect(() => {
     syncRemoteViewportRef.current = syncRemoteViewport
   }, [syncRemoteViewport])
   const updateStreamFrame = useCallback(
     (token: RemoteBrowserStreamToken, bytes: Uint8Array<ArrayBufferLike>): void => {
-      if (!decodePacerRef.current) {
-        decodePacerRef.current = createRemoteBrowserFrameDecodePacer({
-          isCurrentToken: (candidate) => lifecycle.tokens.isCurrentStreamToken(candidate),
-          nextGeneration: () => {
-            pendingFrameDecodeRef.current += 1
-            return pendingFrameDecodeRef.current
-          },
-          isCurrentGeneration: (generation) => pendingFrameDecodeRef.current === generation,
-          onDecoded: (nextUrl, metadata) => {
-            const imageNode = imageRef.current
-            if (imageNode) {
-              imageNode.src = nextUrl
-            }
-            // A refit painted viewport or a page zoom (from any viewer, or a site's saved zoom) changes the CSS size.
-            const deviceSize = `${metadata.deviceWidth}x${metadata.deviceHeight}@${metadata.zoomFactor ?? 1}`
-            const previousDeviceSize = lastFrameDeviceSizeRef.current
-            lastFrameDeviceSizeRef.current = deviceSize
-            if (previousDeviceSize !== null && previousDeviceSize !== deviceSize) {
-              getCssViewportSync().invalidate()
-              const pageId = lifecycle.tokens.remotePage
-              if (pageId) {
-                void syncRemoteViewportRef.current(pageId).catch(() => {})
-              }
-            }
-            commitDecodedFrame(nextUrl, metadata)
-            setPaneBusy(false)
+      decodePacerRef.current ??= createRemoteBrowserFrameDecodePacer({
+        isCurrentToken: (candidate) => lifecycle.tokens.isCurrentStreamToken(candidate),
+        nextGeneration: () => ++pendingFrameDecodeRef.current,
+        isCurrentGeneration: (generation) => pendingFrameDecodeRef.current === generation,
+        onDecoded: (nextUrl, metadata, format, frameToken) => {
+          if (imageRef.current) {
+            imageRef.current.src = nextUrl
           }
-        })
-      }
+          // A refit painted viewport or a page zoom (from any viewer, or a site's saved zoom) changes the CSS size.
+          const deviceSize = `${metadata.deviceWidth}x${metadata.deviceHeight}@${metadata.zoomFactor ?? 1}`
+          const previousDeviceSize = lastFrameDeviceSizeRef.current
+          lastFrameDeviceSizeRef.current = deviceSize
+          if (previousDeviceSize !== null && previousDeviceSize !== deviceSize) {
+            getCssViewportSync().invalidate()
+            const pageId = lifecycle.tokens.remotePage
+            if (pageId) {
+              void syncRemoteViewportRef.current(pageId).catch(() => {})
+            }
+          }
+          commitDecodedFrame(nextUrl, metadata)
+          setPaneBusy(false)
+          losslessSettleRef.current.noteLiveFrame(frameToken, metadata, format)
+        }
+      })
+      losslessSettleRef.current.cancel()
       decodePacerRef.current.enqueue(token, bytes)
     },
-    [
-      commitDecodedFrame,
-      getCssViewportSync,
-      imageRef,
-      lifecycle,
-      pendingFrameDecodeRef,
-      setPaneBusy
-    ]
+    [commitDecodedFrame, getCssViewportSync, imageRef, lifecycle, losslessSettleRef, pendingFrameDecodeRef, setPaneBusy]
   )
 
   const clearStreamFrameWithQueue = useCallback((): void => {
+    losslessSettleRef.current.cancel()
     decodePacerRef.current?.clear()
     getCssViewportSync().invalidate()
     clearStreamFrame()
-  }, [clearStreamFrame, getCssViewportSync])
+  }, [clearStreamFrame, getCssViewportSync, losslessSettleRef])
 
   // Publish only callbacks from a committed render.
   useLayoutEffect(() => {
@@ -282,15 +280,7 @@ export function useRemoteBrowserPageStream({
       waitForViewportSize: waitForRemoteViewportSize,
       syncViewport: syncRemoteViewport
     }
-  }, [
-    applyTabInfo,
-    clearStreamFrameWithQueue,
-    closeMissingRemotePage,
-    streamBridgeRef,
-    syncRemoteViewport,
-    updateStreamFrame,
-    waitForRemoteViewportSize
-  ])
+  }, [applyTabInfo, clearStreamFrameWithQueue, closeMissingRemotePage, streamBridgeRef, syncRemoteViewport, updateStreamFrame, waitForRemoteViewportSize])
 
   const reconnectRemoteStream = useCallback((): void => {
     // open() owns status; re-running its effect also recovers failed initial creation when no stream exists to resume.

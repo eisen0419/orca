@@ -162,10 +162,7 @@ export class RuntimeRpcPairing extends RuntimeRpcNetworkExposure {
               : 'automatic',
           prepareBrowserHost: async (host) => {
             if (this.runtime.getStatus().capabilities?.includes('browser.screencast.v1')) {
-              const placement = await hosts.prepareBrowserHost?.(
-                host,
-                this.runtime.requireStore().getSettings().browserClientHostedRemoteEnabled !== false
-              )
+              const placement = await hosts.prepareBrowserHost?.(host, false)
               return placement?.kind === 'client' ? placement.browserHostClientId : null
             }
             return null
