@@ -11,6 +11,8 @@ import { UpdaterCodedError } from './updater-coded-error'
 import { UpdaterScheduling } from './updater-scheduling'
 import { isPendingTeamRestart, ReleaseFeedPreflightError } from './updater-state'
 import type { UpdateCheckVariant } from './updater-types'
+import { isCrossHostCustomMacUpdaterActive } from '../cross-host-mac/cross-host-mac-updater-config'
+import { crossHostMacUpdaterCoordinator } from '../cross-host-mac/cross-host-mac-updater-coordinator'
 
 export abstract class UpdaterMenuChecks extends UpdaterScheduling {
   protected checkForUpdatesFromMenu(options?: UpdateCheckOptions): void {
@@ -21,6 +23,16 @@ export abstract class UpdaterMenuChecks extends UpdaterScheduling {
       this.macInstallerStagingVersion !== null ||
       this.currentStatus.state === 'downloading' ||
       (isPendingTeamRestart(this.currentStatus) && !this.teamPolicyCheckPending)
+    ) {
+      return
+    }
+    if (
+      isCrossHostCustomMacUpdaterActive() &&
+      !options?.localBuild &&
+      !options?.targetTag &&
+      crossHostMacUpdaterCoordinator.revealInFlightBackgroundSynthesis((status, opts) =>
+        this.sendStatus(status, opts)
+      )
     ) {
       return
     }

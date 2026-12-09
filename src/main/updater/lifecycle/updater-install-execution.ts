@@ -1,7 +1,6 @@
 import { app } from 'electron'
 import { releaseSessionsForInstaller } from './updater-installer-session-release'
 import { withUpdaterSpan } from '../../observability/instrumentation'
-import { runWithLaunchPath } from '../../startup/shell-environment/hydrate-shell-path'
 import {
   markMacQuitAndInstallInFlight,
   isMacInstallerReady,
@@ -18,6 +17,7 @@ import { UpdaterMacInstallPreflight } from '../mac-install/updater-mac-install-p
 import { prepareThisProcessShipItStaging } from '../mac-install/shipit-leftover-recovery'
 import { MAC_DEFERRED_STAGING_TIMEOUT_MS, type UpdateInstallTrigger } from './updater-state'
 import { requiresTeamRelease } from '../releases/updater-release-policy'
+import { invokePlatformQuitAndInstall } from '../cross-host-mac/cross-host-mac-updater-coordinator'
 
 export abstract class UpdaterInstallExecution extends UpdaterMacInstallPreflight {
   protected isRequiredTeamUpdate(version: string): boolean {
@@ -160,9 +160,7 @@ export abstract class UpdaterInstallExecution extends UpdaterMacInstallPreflight
         // Invoke before destroying PTYs/close guards so synchronous failure leaves the app usable.
         const supervisorOwnsRelaunch = this.updateInstallMode === 'supervised-headless-serve'
         const silent = trigger !== 'manual' || supervisorOwnsRelaunch
-        runWithLaunchPath(() =>
-          this.getAutoUpdater().quitAndInstall(silent, !supervisorOwnsRelaunch)
-        )
+        invokePlatformQuitAndInstall(() => this.getAutoUpdater(), pendingVersion, silent, !supervisorOwnsRelaunch)
         span.addEvent('native_quit_and_install_invoked')
 
         // Synchronous error dispatch may already have cleared the handoff; skip destructive prep.

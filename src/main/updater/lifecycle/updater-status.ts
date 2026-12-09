@@ -6,6 +6,7 @@ import type { AutomaticUpdateMode } from '../../../shared/updater/automatic-upda
 import { isTeamUpdatesDisabled, requiredMinimumVersion } from '../releases/updater-release-policy'
 import { UpdaterState as BaseUpdaterState } from './updater-state'
 import { isMacInstallerReady } from '../mac-install/updater-mac-install'
+import { isCrossHostCustomMacUpdaterActive } from '../cross-host-mac/cross-host-mac-updater-config'
 
 export abstract class UpdaterStatus extends BaseUpdaterState {
   protected isTeamUpdatesDisabled(): boolean {
@@ -185,7 +186,7 @@ export abstract class UpdaterStatus extends BaseUpdaterState {
     return (
       process.platform === 'darwin' &&
       this.updateInstallMode === 'interactive' &&
-      this.autoUpdater?.autoInstallOnAppQuit === true &&
+      (this.autoUpdater?.autoInstallOnAppQuit === true || isCrossHostCustomMacUpdaterActive()) &&
       this.availableVersion === version &&
       isMacInstallerReady(version)
     )

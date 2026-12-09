@@ -53,6 +53,11 @@ import {
   agentPickerEntriesFromRows,
   type AgentPickerEntry
 } from '../../../../shared/agent-launch/picker/agent-launch-picker'
+import {
+  decorateCrossHostPickerEntry,
+  orderCrossHostPickerEntriesFirst,
+  resolveCrossHostRowEnvironmentName
+} from './launch-menu/use-paired-remote-claude-row'
 
 export { useAgentPickerInventoryEntries, type AgentPickerInventorySource }
 export function useAgentLaunchPickerInventory(
@@ -146,17 +151,7 @@ export function useAgentLaunchPickerInventorySource(
       repoId: repo?.id,
       executionHostId
     }),
-    [
-      context?.workspace.kind,
-      workspaceId,
-      context?.workspace.repoId,
-      repo?.path,
-      repo?.id,
-      context?.launchCwd,
-      context?.workspace.executionContext,
-      executionHostId,
-      selectedWorkspace
-    ]
+    [context?.workspace.kind, workspaceId, context?.workspace.repoId, repo?.path, repo?.id, context?.launchCwd, context?.workspace.executionContext, executionHostId, selectedWorkspace]
   )
   // Without a concrete workspace, CLI discovery can only ask this machine, so other hosts keep the seed.
   // SSH discovery has no route yet, so SSH workspaces keep it too.
@@ -199,37 +194,33 @@ export function useAgentLaunchPickerInventorySource(
           }
         ])
       ),
-    [
-      context,
-      worktreeId,
-      selector,
-      executionHostId,
-      model,
-      settings,
-      registeredAgents,
-      coherentCatalog,
-      observesHostCatalog
-    ]
+    [context, worktreeId, selector, executionHostId, model, settings, registeredAgents, coherentCatalog, observesHostCatalog]
   )
   const build = (defaults: AgentPickerDefaultSettings | null | undefined) =>
     model.state === 'settled'
-      ? agentPickerEntriesFromRows(
-          model.rows,
-          model.detection.detectedIds ?? [],
-          (agent) => agentPickerChoiceSeeds(agent, defaults),
-          getAgentLabel,
-          model.defaultTuiAgent
-        ).map((entry) => ({
-          ...entry,
-          coherentCatalog,
-          ...((!target && !(cliDiscoveryRuntime && agentPickerListsCliModels(entry))) ||
-          !entry.surfaces.length ||
-          (registeredAgents &&
-            !registeredAgents.some(({ agent }) => agent === entry.agent) &&
-            !getAgentSessionOptionLaunchCatalog(entry.agent))
-            ? { catalogRead: 'unsupported' as const }
-            : {})
-        }))
+      ? orderCrossHostPickerEntriesFirst(
+          agentPickerEntriesFromRows(
+            model.rows,
+            model.detection.detectedIds ?? [],
+            (agent) => agentPickerChoiceSeeds(agent, defaults),
+            getAgentLabel,
+            model.defaultTuiAgent
+          ).map((entry) =>
+            decorateCrossHostPickerEntry(entry, executionHostId, state.runtimeEnvironments ?? [], (item) => ({
+              ...item,
+              coherentCatalog,
+              ...((!target && !(cliDiscoveryRuntime && agentPickerListsCliModels(item))) ||
+              !item.surfaces.length ||
+              (registeredAgents &&
+                !registeredAgents.some(({ agent }) => agent === item.agent) &&
+                !getAgentSessionOptionLaunchCatalog(item.agent))
+                ? { catalogRead: 'unsupported' as const }
+                : {})
+            }))
+          ),
+          executionHostId,
+          state.runtimeEnvironments ?? []
+        )
       : []
   const fallback = useMemo(
     () =>
@@ -295,7 +286,14 @@ export function useAgentLaunchPickerInventorySource(
               },
         ...reads,
         subscribeInvalidation: observesHostCatalog ? reads.subscribeInvalidation : undefined,
-        support: (entry) => readAgentPickerLaunchSupport(target, selector, entry.agent)
+        support: (entry) =>
+          resolveCrossHostRowEnvironmentName(
+            executionHostId,
+            entry.rows[0]?.executionHostId,
+            store.getState().runtimeEnvironments ?? []
+          )
+            ? Promise.resolve(undefined)
+            : readAgentPickerLaunchSupport(target, selector, entry.agent)
       },
       { selected: () => selectedRef.current, publish: source.publish }
     )

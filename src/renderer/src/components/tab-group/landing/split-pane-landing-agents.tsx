@@ -30,6 +30,9 @@ import {
   rowLabel,
   rowStatusLabel
 } from '../../agent/launch-menu/agent-menu-row-presentation'
+import { resolveCrossHostRowEnvironmentName } from '../../agent/launch-menu/use-paired-remote-claude-row'
+import { getExecutionHostIdForWorktree } from '@/lib/workspace/ownership/worktree-runtime-owner'
+import type { NewTabAgentMenuRow } from '../../../../../shared/agent-launch/picker/agent-launch-picker-rows'
 import {
   readNewAgentTabDefault,
   resolveTerminalAgentTabShortcut
@@ -159,6 +162,17 @@ export function LandingAgentResults({
     onFocusTerminal: focusTerminalTabSurface
   })
   const catalog = getAgentCatalog()
+  const storeState = useAppStore.getState()
+  const workspaceHostId = getExecutionHostIdForWorktree(storeState, worktreeId)
+  const formatLandingRowLabel = (row: NewTabAgentMenuRow) => {
+    const base = rowLabel(row, t)
+    const remoteName = resolveCrossHostRowEnvironmentName(
+      workspaceHostId,
+      row.executionHostId,
+      storeState.runtimeEnvironments ?? []
+    )
+    return remoteName ? `${base} · ${remoteName}` : base
+  }
   const matches =
     model.state === 'settled'
       ? model.rows.filter((row) => {
@@ -166,7 +180,7 @@ export function LandingAgentResults({
             return false
           }
           const entry = catalog.find((candidate) => candidate.id === row.agent)
-          return [rowLabel(row, t), ...(entry?.searchAliases ?? [])].some((candidate) =>
+          return [formatLandingRowLabel(row), rowLabel(row, t), ...(entry?.searchAliases ?? [])].some((candidate) =>
             landingQueryMatches(candidate, query)
           )
         })
@@ -185,7 +199,7 @@ export function LandingAgentResults({
           onSelect={() => runLaunch(row)}
         >
           <AgentIcon agent={row.agent} size={16} />
-          <span className="min-w-0 flex-1 truncate">{rowLabel(row, t)}</span>
+          <span className="min-w-0 flex-1 truncate">{formatLandingRowLabel(row)}</span>
           {rowStatusLabel(row, t) ? (
             <span className="text-xs text-muted-foreground">{rowStatusLabel(row, t)}</span>
           ) : null}

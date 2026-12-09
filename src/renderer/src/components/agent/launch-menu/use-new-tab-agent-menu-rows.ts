@@ -48,6 +48,7 @@ import { resolveAgentMenuSelection } from '@/lib/agent-session/launch/routing/ag
 import { useHostAgentMenuSettings } from '@/runtime/agent-launch-settings/use-host-agent-launch-preferences'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentLaunchSurface } from '@/lib/agent-session/launch/routing/agent-session-launch-plan'
+import { useRowsWithPairedRemoteClaude } from './use-paired-remote-claude-row'
 
 /** `detectionTarget` is the workspace's agent-inventory host, resolved by the caller. */
 export function useNewTabAgentMenuRows(
@@ -225,16 +226,19 @@ export function useAgentMenuObservation(
     ? undefined
     : ExecutionHost.parseExecutionHostId(facts.executionHostId)?.id
   const { detectedIds } = detection
-  const rows = buildNewTabAgentMenuRows({
-    settings,
-    detectedOnHost: detectedIds,
-    chatAgents,
-    chatProgram: (agent) =>
-      unresolvedTarget ? 'unlearned' : readChatProgram(hostStatuses, agent, input, detectedIds),
-    hostChatAnswer: answerFor,
-    offerAgentSetup: options?.offerAgentSetup,
-    hostPlatform: facts.hostPlatform
-  }).map((row) => ({ ...row, executionHostId }))
+  const rows = useRowsWithPairedRemoteClaude(
+    buildNewTabAgentMenuRows({
+      settings,
+      detectedOnHost: detectedIds,
+      chatAgents,
+      chatProgram: (agent) =>
+        unresolvedTarget ? 'unlearned' : readChatProgram(hostStatuses, agent, input, detectedIds),
+      hostChatAnswer: answerFor,
+      offerAgentSetup: options?.offerAgentSetup,
+      hostPlatform: facts.hostPlatform
+    }).map((row) => ({ ...row, executionHostId })),
+    local && !unresolvedTarget && viewActive && (open || shown)
+  )
   const { acquisitionKey, contextKey } = agentMenuContextKeys(workspace, launchCwd, facts)
   const model: NewTabAgentMenuModel = loading
     ? {

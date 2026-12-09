@@ -1,0 +1,71 @@
+import * as z from 'zod'
+import { lazyZodSchema } from '../../schema/lazy-zod-schema'
+import { WorktreeSelector } from '../workspaces/worktree-query-params'
+
+export const CROSS_HOST_GIT_BUNDLE_MAX_BYTES = 50 * 1024 * 1024
+
+export const CrossHostGitFileWriteSchema = lazyZodSchema(() =>
+  z
+    .object({
+      relativePath: z.string().min(1).max(4096),
+      contentBase64: z.string()
+    })
+    .strict()
+)
+
+export const CrossHostGitFileDeltaSchema = lazyZodSchema(() =>
+  z
+    .object({
+      writes: z.array(CrossHostGitFileWriteSchema).max(4096),
+      deletes: z.array(z.string().min(1).max(4096)).max(4096)
+    })
+    .strict()
+)
+
+export const CrossHostGitBundleSnapshotParams = lazyZodSchema(() =>
+  WorktreeSelector.extend({
+    maxBytes: z.number().int().positive().max(CROSS_HOST_GIT_BUNDLE_MAX_BYTES).optional()
+  }).strict()
+)
+
+export const CrossHostGitBundleApplyParams = lazyZodSchema(() =>
+  WorktreeSelector.extend({
+    bundleBase64: z.string().nullable().optional(),
+    branch: z.string().min(1).max(512).nullable().optional(),
+    headSha: z.string().min(4).max(128).nullable().optional(),
+    fileDelta: CrossHostGitFileDeltaSchema.optional()
+  }).strict()
+)
+
+export type CrossHostGitFileWrite = {
+  relativePath: string
+  contentBase64: string
+}
+
+export type CrossHostGitFileDelta = {
+  writes: CrossHostGitFileWrite[]
+  deletes: string[]
+}
+
+export type CrossHostGitBundleSnapshotResult = {
+  worktreeId: string
+  worktreePath: string
+  worktreeDisplayName: string
+  isMainWorktree: boolean
+  repoId: string
+  repoDisplayName: string
+  canonicalKey: string | null
+  remoteUrl: string | null
+  branch: string | null
+  headSha: string | null
+  bundleBase64: string | null
+  fileDelta: CrossHostGitFileDelta
+  skippedSecrets: string[]
+}
+
+export type CrossHostGitBundleApplyResult = {
+  appliedBundle: boolean
+  appliedWrites: number
+  appliedDeletes: number
+  headSha: string | null
+}

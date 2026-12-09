@@ -3,8 +3,11 @@ import {
   beginMacUpdateDownload,
   deferMacQuitUntilInstallerReady,
   isMacInstallRequested,
+  markExternalMacInstallerReady,
   setMacInstallPreflightInProgress
 } from '../mac-install/updater-mac-install'
+import { isCrossHostCustomMacUpdaterActive } from '../cross-host-mac/cross-host-mac-updater-config'
+import { crossHostMacUpdaterCoordinator } from '../cross-host-mac/cross-host-mac-updater-coordinator'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 import { isExternallyManagedLinuxInstall } from '../linux-package/linux-update-package-type'
 import type { UpdateStatus } from '../../../shared/updater/update-status-types'
@@ -72,6 +75,24 @@ export abstract class UpdaterDownloadInstall extends UpdaterRequiredRestart {
     { eligible, backgroundCheck }: { eligible: boolean; backgroundCheck: boolean }
   ): void {
     if (status.state === 'available' && this.holdUpdateForTeamPolicy(status.version)) {
+      return
+    }
+    if (
+      isCrossHostCustomMacUpdaterActive() &&
+      status.state === 'available' &&
+      this.activeUpdateSource === 'release' &&
+      !this.isPinnedBuildActive &&
+      crossHostMacUpdaterCoordinator.handleUpdateOffer({
+        status,
+        backgroundCheck: backgroundCheck && this.pendingUserInitiatedCheckAfterInFlight === null,
+        markReady: (readyVersion) => {
+          this.availableVersion = readyVersion
+          markExternalMacInstallerReady(readyVersion)
+        },
+        sendStatus: (next, opts) => this.sendStatus(next, opts),
+        scheduleRetry: () => this.scheduleAutomaticUpdateCheck(AUTO_UPDATE_RETRY_INTERVAL_MS)
+      }) === 'handled'
+    ) {
       return
     }
     const required = status.state === 'available' && this.isRequiredTeamUpdate(status.version)
@@ -227,6 +248,19 @@ export abstract class UpdaterDownloadInstall extends UpdaterRequiredRestart {
     this.automaticDownloadVersion = automatic ? version : null
     this.downloadInFlight = true
     const localBuildDownload = this.activeUpdateSource === 'local'
+    if (isCrossHostCustomMacUpdaterActive() && !localBuildDownload) {
+      this.downloadInFlight = false
+      crossHostMacUpdaterCoordinator.startInteractiveDownload({
+        version,
+        markReady: (readyVersion) => {
+          this.availableVersion = readyVersion
+          markExternalMacInstallerReady(readyVersion)
+        },
+        sendStatus: (next, opts) => this.sendStatus(next, opts),
+        scheduleRetry: () => this.scheduleAutomaticUpdateCheck(AUTO_UPDATE_RETRY_INTERVAL_MS)
+      })
+      return
+    }
     beginMacUpdateDownload()
     // Acknowledge acceptance before setup delays progress events so the card responds immediately.
     const required = this.isRequiredTeamUpdate(version)

@@ -16,6 +16,20 @@ import { parseStructuredLaunchSeedOptions } from '../../../../shared/native-chat
 import { isAgentChatPermissionChoice } from '../../../../shared/agent-launch/permissions/agent-chat-permission-mode'
 import type { AgentPickerEntry } from '../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
+import { structuredAgentSessionTargetForHost } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
+
+function sameRuntimeTarget(
+  left: RuntimeClientTarget | null,
+  right: RuntimeClientTarget | null
+): boolean {
+  if (left === right) {
+    return true
+  }
+  if (!left || !right || left.kind !== right.kind) {
+    return false
+  }
+  return left.kind === 'local' || (right.kind === 'environment' && left.environmentId === right.environmentId)
+}
 
 export function agentPickerModelCatalogReads(
   input: Omit<ModelMenuReadScope, 'agent' | 'target'> & {
@@ -30,23 +44,28 @@ export function agentPickerModelCatalogReads(
       waitForListing: boolean,
       signal: AbortSignal,
       relist = false
-    ) =>
-      cliDiscoveryRuntime && agentPickerListsCliModels(entry)
+    ) => {
+      const rowHostId = entry.rows[0]?.executionHostId
+      const entryTarget = rowHostId ? structuredAgentSessionTargetForHost(rowHostId) : target
+      const crossHostEntry = !sameRuntimeTarget(entryTarget, target)
+      const effectiveTarget = crossHostEntry ? entryTarget : target
+      const effectiveWorktree = crossHostEntry ? undefined : input.worktree
+      return !crossHostEntry && cliDiscoveryRuntime && agentPickerListsCliModels(entry)
         ? readAgentPickerCliModelCatalog(entry.agent, cliDiscoveryRuntime)
-        : !target
+        : !effectiveTarget
           ? undefined
           : entry.agent === 'antigravity'
             ? callStructuredAgentSession<AgentSessionModelCatalogResult>(
-                target,
+                effectiveTarget,
                 'agentSession.modelCatalog',
                 {
-                  ...(input.worktree ? { worktree: input.worktree } : {}),
+                  ...(effectiveWorktree ? { worktree: effectiveWorktree } : {}),
                   agent: entry.agent,
                   ...(waitForListing ? { waitForListing } : {}),
                   // The catalog this read answers from, on its host, lists again.
                   ...(relist &&
                   (await structuredAgentSessionHostSupports(
-                    target,
+                    effectiveTarget,
                     AGENT_SESSION_MODEL_CATALOG_RELIST_RUNTIME_CAPABILITY
                   ))
                     ? { relist: true }
@@ -54,10 +73,11 @@ export function agentPickerModelCatalogReads(
                 }
               )
             : readModelMenuCatalog(
-                { ...input, target, agent: entry.agent },
+                { ...input, worktree: effectiveWorktree, target: effectiveTarget, agent: entry.agent },
                 waitForListing,
                 signal
-              ),
+              )
+    },
     refreshOnInvalidation: (entry: Pick<AgentPickerEntry, 'agent'>) =>
       !!target &&
       !(cliDiscoveryRuntime && agentPickerListsCliModels(entry)) &&

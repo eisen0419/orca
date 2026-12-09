@@ -1,0 +1,117 @@
+import { execFile } from 'node:child_process'
+import { isAbsolute, posix } from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
+
+const GIT_TIMEOUT_MS = 30_000
+const GIT_MAX_BUFFER = 32 * 1024 * 1024
+const SAFE_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template'])
+
+export type GitStatusChange = {
+  path: string
+  deleted: boolean
+}
+
+export function normalizeGitRemoteCanonicalKey(remoteUrl: string | null | undefined): string | null {
+  const trimmed = remoteUrl?.trim()
+  if (!trimmed) {
+    return null
+  }
+  const scpMatch = /^[^@]+@([^:]+):(.+)$/.exec(trimmed)
+  if (scpMatch) {
+    const host = scpMatch[1]?.toLowerCase() ?? ''
+    const pathPart = (scpMatch[2] ?? '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '')
+    return host && pathPart ? `${host}/${pathPart}` : null
+  }
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    const pathPart = parsed.pathname.replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '')
+    return host && pathPart ? `${host}/${pathPart}` : null
+  } catch {
+    return null
+  }
+}
+
+export function isExcludedCrossHostSyncPath(relativePath: string): boolean {
+  const normalized = relativePath.replace(/\\/g, '/')
+  const parts = normalized.split('/').filter(Boolean)
+  const name = (parts.at(-1) ?? '').toLowerCase()
+  if (!name) {
+    return true
+  }
+  if (name === 'claude.local.md' || parts.includes('.git')) {
+    return true
+  }
+  if ((name === '.env' || name.startsWith('.env.')) && !SAFE_ENV_TEMPLATES.has(name)) {
+    return true
+  }
+  if (name === '.npmrc' || name.endsWith('.pem') || name.endsWith('.key')) {
+    return true
+  }
+  return false
+}
+
+export function normalizeSafeRelativePath(relativePath: string): string {
+  const normalized = posix.normalize(relativePath.replace(/\\/g, '/')).replace(/^\/+/, '')
+  if (
+    !normalized ||
+    normalized === '.' ||
+    normalized === '..' ||
+    normalized.startsWith('../') ||
+    isAbsolute(relativePath)
+  ) {
+    throw new Error(`Unsafe relative path in cross-host sync: ${relativePath}`)
+  }
+  return normalized
+}
+
+export async function runGit(
+  cwd: string,
+  args: readonly string[],
+  extraEnv?: Readonly<Record<string, string>>
+): Promise<string> {
+  const { stdout } = await execFileAsync('git', [...args], {
+    cwd,
+    timeout: GIT_TIMEOUT_MS,
+    maxBuffer: GIT_MAX_BUFFER,
+    env: extraEnv ? { ...process.env, ...extraEnv } : process.env
+  })
+  return stdout
+}
+
+export async function tryRunGit(
+  cwd: string,
+  args: readonly string[],
+  extraEnv?: Readonly<Record<string, string>>
+): Promise<string | null> {
+  try {
+    return await runGit(cwd, args, extraEnv)
+  } catch {
+    return null
+  }
+}
+
+export function parsePorcelainStatusZ(raw: string): GitStatusChange[] {
+  const tokens = raw.split('\0')
+  const changes: GitStatusChange[] = []
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]
+    if (!token || token.length < 4) {
+      continue
+    }
+    const xy = token.slice(0, 2)
+    const entryPath = token.slice(3)
+    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
+      const sourcePath = tokens[i + 1]
+      if (sourcePath && xy.includes('R')) {
+        changes.push({ path: sourcePath, deleted: true })
+      }
+      i += 1
+    }
+    const deleted = xy[0] === 'D' || xy[1] === 'D'
+    changes.push({ path: entryPath, deleted })
+  }
+  return changes
+}

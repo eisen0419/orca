@@ -1,0 +1,121 @@
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  applyCrossHostGitSnapshot,
+  createCrossHostGitSnapshot,
+  isExcludedCrossHostSyncPath,
+  normalizeGitRemoteCanonicalKey
+} from './cross-host-git-bundle'
+
+const execFileAsync = promisify(execFile)
+
+async function git(cwd: string, args: readonly string[]): Promise<string> {
+  const { stdout } = await execFileAsync('git', [...args], { cwd })
+  return stdout.trim()
+}
+
+const tempDirs: string[] = []
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    if (dir) {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+describe('cross-host-git-bundle', () => {
+  it('normalizes SSH and HTTPS remote URLs to canonical keys', () => {
+    expect(normalizeGitRemoteCanonicalKey('git@github.com:eisen0419/orca.git')).toBe(
+      'github.com/eisen0419/orca'
+    )
+    expect(normalizeGitRemoteCanonicalKey('https://github.com/stablyai/orca.git')).toBe(
+      'github.com/stablyai/orca'
+    )
+    expect(normalizeGitRemoteCanonicalKey(null)).toBeNull()
+  })
+
+  it('excludes credential and machine-local files while allowing safe templates', () => {
+    expect(isExcludedCrossHostSyncPath('.env')).toBe(true)
+    expect(isExcludedCrossHostSyncPath('apps/web/.env.local')).toBe(true)
+    expect(isExcludedCrossHostSyncPath('certs/private.key')).toBe(true)
+    expect(isExcludedCrossHostSyncPath('CLAUDE.local.md')).toBe(true)
+    expect(isExcludedCrossHostSyncPath('.env.example')).toBe(false)
+    expect(isExcludedCrossHostSyncPath('src/index.ts')).toBe(false)
+  })
+
+  it('snapshots unpushed commits and uncommitted changes without mutating source index or HEAD, and applies cleanly', async () => {
+    const originDir = await makeTempDir('orca-bundle-origin-')
+    await git(originDir, ['init', '--bare', '-b', 'main'])
+
+    const sourceDir = await makeTempDir('orca-bundle-src-')
+    await git(sourceDir, ['init', '-b', 'main'])
+    await git(sourceDir, ['config', 'user.name', 'Test User'])
+    await git(sourceDir, ['config', 'user.email', 'test@orca.local'])
+    await git(sourceDir, ['remote', 'add', 'origin', originDir])
+
+    await writeFile(join(sourceDir, 'tracked.txt'), 'base-v1\n')
+    await writeFile(join(sourceDir, 'obsolete.txt'), 'remove-me\n')
+    await git(sourceDir, ['add', '.'])
+    await git(sourceDir, ['commit', '-m', 'initial'])
+    await git(sourceDir, ['push', '-u', 'origin', 'main'])
+
+    const targetDir = await makeTempDir('orca-bundle-dst-')
+    await git(targetDir, ['clone', originDir, '.'])
+    await git(targetDir, ['config', 'user.name', 'Test User'])
+    await git(targetDir, ['config', 'user.email', 'test@orca.local'])
+
+    // Add an unpushed local commit on sourceDir
+    await writeFile(join(sourceDir, 'committed-local.txt'), 'unpushed-commit\n')
+    await git(sourceDir, ['add', 'committed-local.txt'])
+    await git(sourceDir, ['commit', '-m', 'local unpushed commit'])
+    const expectedHead = await git(sourceDir, ['rev-parse', 'HEAD'])
+
+    // Add dirty unstaged edit, untracked file, deleted file, and excluded secret files
+    await writeFile(join(sourceDir, 'tracked.txt'), 'dirty-v2\n')
+    await writeFile(join(sourceDir, 'untracked.ts'), 'export const x = 42\n')
+    await rm(join(sourceDir, 'obsolete.txt'))
+    await writeFile(join(sourceDir, '.env.local'), 'SECRET_TOKEN=never-sync\n')
+    await writeFile(join(sourceDir, '.env.example'), 'SECRET_TOKEN=\n')
+
+    const statusBefore = await git(sourceDir, ['status', '--porcelain=v1'])
+    const headBefore = await git(sourceDir, ['rev-parse', 'HEAD'])
+
+    const snapshot = await createCrossHostGitSnapshot(sourceDir)
+
+    // Source worktree HEAD and git status must remain untouched
+    expect(await git(sourceDir, ['rev-parse', 'HEAD'])).toBe(headBefore)
+    expect(await git(sourceDir, ['status', '--porcelain=v1'])).toBe(statusBefore)
+    expect(snapshot.branch).toBe('main')
+    expect(snapshot.headSha).toBe(expectedHead)
+    expect(snapshot.bundleBase64).toBeTruthy()
+    expect(snapshot.skippedSecrets).toContain('.env.local')
+
+    const applied = await applyCrossHostGitSnapshot(targetDir, {
+      bundleBase64: snapshot.bundleBase64,
+      branch: snapshot.branch,
+      headSha: snapshot.headSha,
+      fileDelta: snapshot.fileDelta
+    })
+
+    expect(applied.appliedBundle).toBe(true)
+    expect(applied.headSha).toBe(expectedHead)
+    expect(await readFile(join(targetDir, 'committed-local.txt'), 'utf8')).toBe('unpushed-commit\n')
+    expect(await readFile(join(targetDir, 'tracked.txt'), 'utf8')).toBe('dirty-v2\n')
+    expect(await readFile(join(targetDir, 'untracked.ts'), 'utf8')).toBe('export const x = 42\n')
+    expect(await readFile(join(targetDir, '.env.example'), 'utf8')).toBe('SECRET_TOKEN=\n')
+    await expect(stat(join(targetDir, 'obsolete.txt'))).rejects.toThrow()
+    await expect(stat(join(targetDir, '.env.local'))).rejects.toThrow()
+  })
+})

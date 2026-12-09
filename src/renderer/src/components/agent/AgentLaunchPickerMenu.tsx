@@ -259,7 +259,11 @@ export function AgentLaunchPickerMenu({
                 const source = draftForEntry?.(entry)
                 return (
                   <AgentPickerMenuRow
-                    key={entry.agent}
+                    key={
+                      entry.rows[0]?.executionHostId
+                        ? `${entry.agent}@${entry.rows[0].executionHostId}`
+                        : entry.agent
+                    }
                     draftScope={draftScope}
                     entry={entry}
                     mode={mode}

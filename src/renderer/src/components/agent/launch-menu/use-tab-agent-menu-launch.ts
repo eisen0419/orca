@@ -21,6 +21,10 @@ import { activeAgentNotesSendFailureMessage } from '@/lib/agent-session/messagin
 import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
 import { translate } from '@/i18n/i18n'
 import { readAgentMenuTerminalPending } from './agent-menu-launch-facts'
+import {
+  detectCrossHostCoordinatorTarget,
+  launchCrossHostCoordinatorFromLocalWorkspace
+} from '@/lib/agent-session/launch/cross-host/launch-cross-host-coordinator'
 
 export type QuickLaunchAgentMenuItemsProps = {
   worktreeId: string
@@ -78,6 +82,23 @@ export function useTabAgentMenuLaunch({
       }
       if (canSendPrompt && !canSendPrompt()) {
         return false
+      }
+      const crossHostTarget = detectCrossHostCoordinatorTarget(worktreeId, row)
+      if (crossHostTarget) {
+        void launchCrossHostCoordinatorFromLocalWorkspace({
+          localWorktreeId: worktreeId,
+          targetEnvironmentId: crossHostTarget.environmentId,
+          targetEnvironmentName: crossHostTarget.environmentName,
+          remoteExecutionHostId: crossHostTarget.remoteExecutionHostId,
+          row,
+          draft,
+          pickerEntry,
+          prompt,
+          promptDelivery,
+          launchSource,
+          onFocusChat
+        })
+        return true
       }
       const { agent } = row
       const entry = getCatalogEntry(agent)

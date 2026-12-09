@@ -4,6 +4,8 @@ import type { UpdateStatus } from '../../../shared/updater/update-status-types'
 import { macCoordinationRoot } from '../../../shared/remote-runtime/serve-supervisor/serve-bundle-coordination'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 import { commitServeSupervisorParkOnQuit } from '../lifecycle/serve-supervisor-install-park'
+import { isCrossHostCustomMacUpdaterActive } from '../cross-host-mac/cross-host-mac-updater-config'
+import { crossHostMacUpdaterCoordinator } from '../cross-host-mac/cross-host-mac-updater-coordinator'
 
 const MAC_INSTALL_READY_TIMEOUT_MS = 15000
 
@@ -55,6 +57,13 @@ export function registerMacUpdaterEvents({
     // will-quit is past every quit veto; prepend so quit teardown sees the commit it must wait for.
     // Squirrel installs whatever it staged once this process exits.
     app.prependListener('will-quit', () => {
+      if (
+        isCrossHostCustomMacUpdaterActive() &&
+        !isMacQuitAndInstallInFlight() &&
+        isMacInstallerReady()
+      ) {
+        crossHostMacUpdaterCoordinator.scheduleSilentInstallOnNormalQuit(getPendingInstallVersion())
+      }
       if (shouldDeferMacQuitForInstall() && isMacInstallerReady()) {
         void commitServeSupervisorParkOnQuit(process.execPath, macCoordinationRoot(homedir()))
       }
@@ -155,6 +164,12 @@ export function isMacInstallerReady(version?: string): boolean {
   return (
     macInstallerReady !== null && (version === undefined || version === macInstallerReady.version)
   )
+}
+
+export function markExternalMacInstallerReady(version: string): void {
+  clearPendingInstallTimeout()
+  requestedActionAfterSquirrelReady = null
+  macInstallerReady = { version }
 }
 
 export function isWaitingForMacInstallerReadiness(

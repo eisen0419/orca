@@ -10,6 +10,8 @@ import {
 } from './updater-state'
 import { UpdaterCheckFailure } from './updater-check-failure'
 import { getDelayedUpdateWakeDelayMs } from '../releases/updater-release-delay'
+import { isCrossHostCustomMacUpdaterActive } from '../cross-host-mac/cross-host-mac-updater-config'
+import { crossHostMacUpdaterCoordinator } from '../cross-host-mac/cross-host-mac-updater-coordinator'
 
 export abstract class UpdaterScheduling extends UpdaterCheckFailure {
   protected getAutomaticRetryInterval(): number {
@@ -71,6 +73,8 @@ export abstract class UpdaterScheduling extends UpdaterCheckFailure {
       this.currentStatus.state === 'checking' ||
       this.macInstallerStagingVersion !== null ||
       this.currentStatus.state === 'downloading' ||
+      (isCrossHostCustomMacUpdaterActive() &&
+        crossHostMacUpdaterCoordinator.hasInFlightSynthesis()) ||
       (isPendingTeamRestart(this.currentStatus) && !this.teamPolicyCheckPending)
     ) {
       return false
