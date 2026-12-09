@@ -57,15 +57,25 @@ export function runtimeHostConnectionStateForEntry(
   })
 }
 
+const ALWAYS_ON_UNREACHABLE_STALE_MS = 5_000
+
 /** Checked at least once, with no live socket and no verified answer, so a request would only wait out the
  *  connect bound. Transport, not the status verdict, decides: a ready socket whose status probe keeps
- *  failing must not flip in and out of this on every retry. A host still on its first check is asked. */
+ *  failing must not flip in and out of this on every retry. Always-on servers expire transient blips after 5 s. */
 export function isRuntimeHostKnownUnreachable(
-  snapshot: RuntimeHostStatusSnapshot | undefined
+  snapshot: RuntimeHostStatusSnapshot | undefined,
+  options?: { alwaysOn?: boolean; now?: number }
 ): boolean {
-  return Boolean(
-    snapshot?.checkedAt && snapshot.transport !== 'ready' && snapshot.verification !== 'verified'
-  )
+  if (!snapshot?.checkedAt) {
+    return false
+  }
+  if (snapshot.transport === 'ready' || snapshot.verification === 'verified') {
+    return false
+  }
+  if (options?.alwaysOn && (options.now ?? Date.now()) - snapshot.checkedAt >= ALWAYS_ON_UNREACHABLE_STALE_MS) {
+    return false
+  }
+  return true
 }
 
 /** What a request to such a host would fail with, given without dialling it. */

@@ -97,7 +97,8 @@ export class RuntimeRpcDeviceDispatch extends RuntimeRpcBotShareDevices {
             }
           : undefined,
       pairingDirectEndpoints:
-        authenticatedSocket && device.scope === 'mobile'
+        authenticatedSocket &&
+        (device.scope === 'mobile' || (device.scope === 'runtime' && !device.parentDeviceId))
           ? this.readPairingDirectEndpoints
           : undefined,
       mobileRelayHosts: this.mobileRelayHostCatalog ?? undefined,

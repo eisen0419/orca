@@ -11,6 +11,7 @@ const SAFE_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.templat
 export type GitStatusChange = {
   path: string
   deleted: boolean
+  staged?: boolean
 }
 
 export function normalizeGitRemoteCanonicalKey(remoteUrl: string | null | undefined): string | null {
@@ -103,15 +104,16 @@ export function parsePorcelainStatusZ(raw: string): GitStatusChange[] {
     }
     const xy = token.slice(0, 2)
     const entryPath = token.slice(3)
+    const staged = xy[0] !== ' ' && xy[0] !== '?' && xy[0] !== '!'
     if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
       const sourcePath = tokens[i + 1]
       if (sourcePath && xy.includes('R')) {
-        changes.push({ path: sourcePath, deleted: true })
+        changes.push({ path: sourcePath, deleted: true, staged })
       }
       i += 1
     }
     const deleted = xy[0] === 'D' || xy[1] === 'D'
-    changes.push({ path: entryPath, deleted })
+    changes.push({ path: entryPath, deleted, staged })
   }
   return changes
 }

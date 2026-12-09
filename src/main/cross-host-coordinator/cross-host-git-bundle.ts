@@ -35,6 +35,7 @@ export type LocalGitSnapshotOutput = {
   headSha: string | null
   bundleBase64: string | null
   fileDelta: CrossHostGitFileDelta
+  stagedPaths: string[]
   skippedSecrets: string[]
 }
 
@@ -57,6 +58,7 @@ export async function createCrossHostGitSnapshot(
       headSha: null,
       bundleBase64: null,
       fileDelta: { writes: [], deletes: [] },
+      stagedPaths: [],
       skippedSecrets: []
     }
   }
@@ -75,6 +77,7 @@ export async function createCrossHostGitSnapshot(
 
   const writes: CrossHostGitFileWrite[] = []
   const deletes: string[] = []
+  const stagedPaths: string[] = []
   const skippedSecrets: string[] = []
   const seenPaths = new Set<string>()
   let runningBytes = 0
@@ -90,6 +93,9 @@ export async function createCrossHostGitSnapshot(
         skippedSecrets.push(safeRel)
       }
       continue
+    }
+    if (change.staged) {
+      stagedPaths.push(safeRel)
     }
     const fullPath = resolve(worktreePath, safeRel)
     if (change.deleted) {
@@ -120,7 +126,25 @@ export async function createCrossHostGitSnapshot(
       const realIndexRel = (await runGit(worktreePath, ['rev-parse', '--git-path', 'index'])).trim()
       await copyFile(resolve(worktreePath, realIndexRel), tempIndexPath).catch(() => undefined)
       const indexEnv = { GIT_INDEX_FILE: tempIndexPath }
+      const authorEnv = {
+        ...indexEnv,
+        GIT_AUTHOR_NAME: 'Orca Sync',
+        GIT_AUTHOR_EMAIL: 'sync@orca.local',
+        GIT_COMMITTER_NAME: 'Orca Sync',
+        GIT_COMMITTER_EMAIL: 'sync@orca.local'
+      }
 
+      // 3-State Step 1: Commit exact Staged Index state on top of HEAD without mutating user index.
+      const stagedTreeSha = (await runGit(worktreePath, ['write-tree'], indexEnv)).trim()
+      const stagedCommitSha = (
+        await runGit(
+          worktreePath,
+          ['commit-tree', stagedTreeSha, '-p', headSha, '-m', 'orca-cross-host-staged'],
+          authorEnv
+        )
+      ).trim()
+
+      // 3-State Step 2: Stage working-tree writes/deletes into tempIndex and commit on top of stagedCommitSha.
       if (writes.length > 0) {
         await runGit(worktreePath, ['add', '--', ...writes.map((e) => e.relativePath)], indexEnv)
       }
@@ -132,14 +156,8 @@ export async function createCrossHostGitSnapshot(
       const commitSha = (
         await runGit(
           worktreePath,
-          ['commit-tree', treeSha, '-p', headSha, '-m', 'orca-cross-host-snapshot'],
-          {
-            ...indexEnv,
-            GIT_AUTHOR_NAME: 'Orca Sync',
-            GIT_AUTHOR_EMAIL: 'sync@orca.local',
-            GIT_COMMITTER_NAME: 'Orca Sync',
-            GIT_COMMITTER_EMAIL: 'sync@orca.local'
-          }
+          ['commit-tree', treeSha, '-p', stagedCommitSha, '-m', 'orca-cross-host-snapshot'],
+          authorEnv
         )
       ).trim()
 
@@ -162,7 +180,16 @@ export async function createCrossHostGitSnapshot(
     }
   }
 
-  return { canonicalKey, remoteUrl, branch, headSha, bundleBase64, fileDelta: { writes, deletes }, skippedSecrets }
+  return {
+    canonicalKey,
+    remoteUrl,
+    branch,
+    headSha,
+    bundleBase64,
+    fileDelta: { writes, deletes },
+    stagedPaths,
+    skippedSecrets
+  }
 }
 
 export async function applyCrossHostGitSnapshot(
@@ -172,9 +199,12 @@ export async function applyCrossHostGitSnapshot(
     branch?: string | null
     headSha?: string | null
     fileDelta?: CrossHostGitFileDelta
+    stagedPaths?: readonly string[]
+    allowDivergedTarget?: boolean
   }
 ): Promise<CrossHostGitBundleApplyResult> {
   let appliedBundle = false
+  let restoredStagedFromBundle = false
   if (input.bundleBase64) {
     const tempDir = await mkdtemp(join(tmpdir(), 'orca-git-apply-'))
     const bundlePath = join(tempDir, 'incoming.bundle')
@@ -191,15 +221,45 @@ export async function applyCrossHostGitSnapshot(
           refName &&
           (await tryRunGit(worktreePath, ['fetch', bundlePath, `${refName}:${incomingRef}`])) !== null
         ) {
-          const parentSha =
+          const parent1 =
             (await tryRunGit(worktreePath, ['rev-parse', '--verify', `${incomingRef}^`]))?.trim() ??
             null
-          if (parentSha) {
+          const parent1Subject = parent1
+            ? (await tryRunGit(worktreePath, ['log', '-1', '--format=%s', parent1]))?.trim()
+            : null
+          const isThreeState = parent1Subject === 'orca-cross-host-staged'
+          const sourceHeadSha = isThreeState
+            ? ((await tryRunGit(worktreePath, ['rev-parse', '--verify', `${incomingRef}^^`]))?.trim() ??
+              parent1)
+            : parent1
+          const stagedCommitSha = isThreeState ? parent1 : null
+
+          if (sourceHeadSha) {
+            const currentHeadSha =
+              (await tryRunGit(worktreePath, ['rev-parse', '--verify', 'HEAD']))?.trim() ?? null
+            if (currentHeadSha && currentHeadSha !== sourceHeadSha && !input.allowDivergedTarget) {
+              const isFastForward =
+                (await tryRunGit(worktreePath, [
+                  'merge-base',
+                  '--is-ancestor',
+                  currentHeadSha,
+                  sourceHeadSha
+                ])) !== null
+              if (!isFastForward) {
+                throw new Error(
+                  'Target branch has diverged local commits not present in source; reconcile or push before overwriting.'
+                )
+              }
+            }
             const targetDirty = (
               await runGit(worktreePath, ['status', '--porcelain=v1', '-uno'])
             ).trim()
             if (!targetDirty) {
-              await tryRunGit(worktreePath, ['reset', '--hard', parentSha])
+              await tryRunGit(worktreePath, ['reset', '--hard', sourceHeadSha])
+            }
+            if (stagedCommitSha) {
+              restoredStagedFromBundle =
+                (await tryRunGit(worktreePath, ['read-tree', stagedCommitSha])) !== null
             }
           }
           appliedBundle = true
@@ -241,6 +301,18 @@ export async function applyCrossHostGitSnapshot(
     appliedWrites += 1
   }
 
+  let appliedStagedPaths = 0
+  if (!restoredStagedFromBundle && (input.stagedPaths?.length ?? 0) > 0) {
+    const safeStaged = (input.stagedPaths ?? [])
+      .map((rel) => normalizeSafeRelativePath(rel))
+      .filter((rel) => !isExcludedCrossHostSyncPath(rel))
+    if (safeStaged.length > 0 && (await tryRunGit(worktreePath, ['add', '-A', '--', ...safeStaged])) !== null) {
+      appliedStagedPaths = safeStaged.length
+    }
+  } else if (restoredStagedFromBundle) {
+    appliedStagedPaths = input.stagedPaths?.length ?? 0
+  }
+
   const headSha = (await tryRunGit(worktreePath, ['rev-parse', '--verify', 'HEAD']))?.trim() ?? null
-  return { appliedBundle, appliedWrites, appliedDeletes, headSha }
+  return { appliedBundle, appliedWrites, appliedDeletes, appliedStagedPaths, headSha }
 }

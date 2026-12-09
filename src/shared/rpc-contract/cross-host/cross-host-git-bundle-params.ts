@@ -33,7 +33,9 @@ export const CrossHostGitBundleApplyParams = lazyZodSchema(() =>
     bundleBase64: z.string().nullable().optional(),
     branch: z.string().min(1).max(512).nullable().optional(),
     headSha: z.string().min(4).max(128).nullable().optional(),
-    fileDelta: CrossHostGitFileDeltaSchema.optional()
+    fileDelta: CrossHostGitFileDeltaSchema.optional(),
+    stagedPaths: z.array(z.string().min(1).max(4096)).max(4096).optional(),
+    allowDivergedTarget: z.boolean().optional()
   }).strict()
 )
 
@@ -60,6 +62,7 @@ export type CrossHostGitBundleSnapshotResult = {
   headSha: string | null
   bundleBase64: string | null
   fileDelta: CrossHostGitFileDelta
+  stagedPaths?: string[]
   skippedSecrets: string[]
 }
 
@@ -67,5 +70,6 @@ export type CrossHostGitBundleApplyResult = {
   appliedBundle: boolean
   appliedWrites: number
   appliedDeletes: number
+  appliedStagedPaths?: number
   headSha: string | null
 }

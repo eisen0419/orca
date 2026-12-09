@@ -12,6 +12,11 @@ import { resolveLocalGitCommonDir } from './git-checkpoint-repo-probe'
 import { RawWorkspaceBackup } from './git-checkpoint-raw-backup'
 import { hasGitCheckpointRef, restoreGitCheckpoint } from './git-checkpoint-restore'
 import {
+  prepareClaudeAutoMemoryRollback,
+  restoreClaudeAutoMemoryCheckpoint,
+  type ClaudeAutoMemoryRollback
+} from './claude-auto-memory-checkpoint'
+import {
   RESTORE_MUTATION_TIMEOUT_MS,
   type RewindCheckpointWorkspaceBusyCheck,
   type RewindFileRestoreOutcome
@@ -55,6 +60,7 @@ export async function executeRewindCheckpointRestore(input: {
   itemId: string
   operationId: string
   row: RewindCheckpointRow
+  claudeConfigDir?: string | null
   isWorkspaceBusy: RewindCheckpointWorkspaceBusyCheck
   logger: StructuredAgentSessionLogger
 }): Promise<RewindFileRestoreOutcome> {
@@ -72,11 +78,28 @@ export async function executeRewindCheckpointRestore(input: {
   }
   const backupRoot = await resolveSameDeviceBackupRoot(row)
   let backup: RawWorkspaceBackup | null = null
+  let memoryBackup: ClaudeAutoMemoryRollback | null = null
   try {
+    if (input.claudeConfigDir && !row.wslDistro) {
+      memoryBackup = await prepareClaudeAutoMemoryRollback({
+        claudeConfigDir: input.claudeConfigDir,
+        sessionId: input.sessionId,
+        itemId: input.itemId,
+        cwd: row.cwd
+      })
+    }
     backup = await RawWorkspaceBackup.create(backupRoot, input.operationId)
     const restored = await restoreGitCheckpoint(target, row.checkpointRef, { backup })
     if (!restored) {
       throw new Error('checkpoint ref became unavailable during restore')
+    }
+    if (input.claudeConfigDir && !row.wslDistro) {
+      await restoreClaudeAutoMemoryCheckpoint({
+        claudeConfigDir: input.claudeConfigDir,
+        sessionId: input.sessionId,
+        itemId: input.itemId,
+        cwd: row.cwd
+      })
     }
     await backup.cleanup()
     return { ok: true }
@@ -91,6 +114,12 @@ export async function executeRewindCheckpointRestore(input: {
       error
     })
     let rollbackIncomplete = false
+    if (memoryBackup) {
+      const memoryRolledBack = await memoryBackup.rollback()
+      if (!memoryRolledBack) {
+        rollbackIncomplete = true
+      }
+    }
     if (backup) {
       const outcome = await backup.rollback()
       if (outcome.failed === 0) {

@@ -45,6 +45,10 @@ import {
   type AgentSessionRewindFork
 } from '../../../../shared/agent-session/lifecycle/rewind/agent-session-rewind'
 
+import {
+  isSameClaudeContinuationGroup,
+  resolveIsolatedClaudeSettingSources
+} from '../../cross-host-hygiene/claude-clean-instance-hygiene'
 import type {
   ClaudeStructuredInvocation,
   ClaudeStructuredLaunch,
@@ -194,6 +198,7 @@ export function claudeStructuredLaunchPart(
     }
     const resumes = async (claudeConfigDir: string): Promise<boolean> =>
       (head !== null || active.pendingClear) &&
+      isSameClaudeContinuationGroup(accountHome.path, claudeConfigDir) &&
       (await claudeLaunchResumesTranscript({
         ...resumeCheck,
         leafUuid,
@@ -261,7 +266,11 @@ export function claudeStructuredLaunchPart(
           ...CLAUDE_STRUCTURED_BASE_OPTIONS,
           ...permission,
           ...discovery,
-          ...(await claudeBotSessionOptions(basis, linked.projects, delivered, flags)),
+          settingSources: resolveIsolatedClaudeSettingSources(
+            discovery.settingSources ?? CLAUDE_DEFAULT_SETTING_SOURCES,
+            launchHome
+          ),
+          ...(await claudeBotSessionOptions(basis, linked.projects, delivered, flags, cwd)),
           ...(promptSuggestions ? { promptSuggestions } : {}),
           extraArgs: {
             ...discovery.extraArgs,

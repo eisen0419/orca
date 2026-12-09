@@ -58,6 +58,7 @@ export class RewindCheckpointService {
     cwd: string
     wslDistro: string | null
     workspaceId?: string
+    claudeConfigDir?: string | null
     signal?: AbortSignal
   }): Promise<void> {
     const { sessionId, itemId, cwd, wslDistro, workspaceId, signal } = input
@@ -128,6 +129,7 @@ export class RewindCheckpointService {
             checkpointRef,
             lockKey,
             baseRow,
+            ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
             signal: budget.signal
           }),
         budget.signal,
@@ -285,6 +287,7 @@ export class RewindCheckpointService {
     itemId: string
     operationId: string
     workspaceId?: string
+    claudeConfigDir?: string | null
     isWorkspaceBusy: RewindCheckpointWorkspaceBusyCheck
   }): Promise<RewindFileRestoreOutcome> {
     if (this.storage.isClosed) {

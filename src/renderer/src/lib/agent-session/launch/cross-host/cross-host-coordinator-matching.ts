@@ -46,21 +46,27 @@ function pathLeafLower(filePath: string): string {
   return trimmed.split(/[\\/]/).at(-1)?.toLowerCase() ?? ''
 }
 
+function normalizeCanonicalRepoKey(value: string | null | undefined): string | null {
+  const cleaned = value?.trim().replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').toLowerCase()
+  return cleaned || null
+}
+
 export function matchRemoteRepository(
   remoteRepos: readonly RemoteRepoCandidate[],
   criteria: { canonicalKey: string | null; repoDisplayName: string }
 ): RemoteRepoCandidate | null {
-  const canonical = criteria.canonicalKey?.trim().toLowerCase() || null
+  const canonical = normalizeCanonicalRepoKey(criteria.canonicalKey)
   if (canonical) {
     const visibleMatch = remoteRepos.find(
       (repo) =>
-        !repo.hiddenAt && repo.gitRemoteIdentity?.canonicalKey?.trim().toLowerCase() === canonical
+        !repo.hiddenAt &&
+        normalizeCanonicalRepoKey(repo.gitRemoteIdentity?.canonicalKey) === canonical
     )
     if (visibleMatch) {
       return visibleMatch
     }
     const anyMatch = remoteRepos.find(
-      (repo) => repo.gitRemoteIdentity?.canonicalKey?.trim().toLowerCase() === canonical
+      (repo) => normalizeCanonicalRepoKey(repo.gitRemoteIdentity?.canonicalKey) === canonical
     )
     if (anyMatch) {
       return anyMatch

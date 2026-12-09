@@ -2,11 +2,18 @@ import { SharedControlRequests } from './remote-runtime-shared-control-requests'
 import * as pairing from '../pairing/paired-runtime-connection'
 import { schedulePreparedControlRetry } from './remote-runtime-shared-control-hold'
 import { openPreparedSharedControlChannel } from './remote-runtime-shared-control-open'
-import type { AuthenticatedRuntimeChannel } from './remote-runtime-authenticated-channel'
+import {
+  buildSharedControlChannelEvents,
+  canHotSwapReadySharedControl,
+  executeSharedControlChannelHotSwap
+} from './remote-runtime-shared-control-hot-swap'
+import type {
+  AuthenticatedRuntimeChannel,
+  AuthenticatedRuntimeChannelOpener
+} from './remote-runtime-authenticated-channel'
 import { controlChannelOpener } from './remote-runtime-direct-authenticated-channel'
 import type { SharedControlBinaryChannels } from './remote-runtime-shared-control-binary-channels'
 import { resolveSharedControlReadyWaiters } from './remote-runtime-shared-control-state'
-import { readSharedControlChannelFrame } from './remote-runtime-shared-control-frame-dispatch'
 import { controlBinaryChannels, releaseControlOneLink } from './remote-runtime-one-link'
 import { closeSharedControlAfterError } from './remote-runtime-shared-control-refusal'
 import * as sharedControlReady from './remote-runtime-shared-control-ready'
@@ -94,7 +101,6 @@ export class RemoteRuntimeSharedControlConnection {
     timeoutMs: number,
     callbacks: SharedControlTypes.SharedControlSubscriptionCallbacks<TResult>,
     signal?: AbortSignal,
-    /** A stream that would otherwise need a socket of its own: it gets a binary channel. */
     stream?: Parameters<SharedControlRequests['subscribe']>[5]
   ) {
     return this.requests.subscribe<TResult>(method, params, timeoutMs, callbacks, signal, stream)
@@ -106,7 +112,6 @@ export class RemoteRuntimeSharedControlConnection {
     this.retryEpoch += 1
     this.socketGeneration.invalidate()
     this.reconnect.clear()
-    // Its channel streams end with it, as on a drop; their owners hear once it closed.
     const notifyChannelStreams = socketClose.channelStreamsEndedByClose(this.subscriptions)
     Array.from(this.subscriptions.keys()).forEach((id) => this.closeSubscription(id))
     this.closeSocket(error)
@@ -123,27 +128,64 @@ export class RemoteRuntimeSharedControlConnection {
   }
 
   private readonly publishDiagnostics = (): void => this.diagnostics.publish()
-  isReady(): boolean {
-    return sharedControlReady.isSharedControlReady({ state: this.state, channel: this.channel })
-  }
-  getDiagnostics = (): SharedControlTypes.RemoteRuntimeSharedConnectionDiagnostics =>
-    this.diagnostics.get()
+  isReady = (): boolean => sharedControlReady.isSharedControlReady({ state: this.state, channel: this.channel })
+  getDiagnostics = (): SharedControlTypes.RemoteRuntimeSharedConnectionDiagnostics => this.diagnostics.get()
   reconnectNow(): void {
-    refreshRemoteRuntimeSharedControl({
-      intentionallyClosed: this.intentionallyClosed,
-      ready: this.isReady(),
-      close: (error) => this.closeSocket(error, { preserveReadyWaitersAndPendingRequests: true }),
-      open: () => this.open()
-    })
+    const close = (error?: Error) => this.closeSocket(error, { preserveReadyWaitersAndPendingRequests: true })
+    refreshRemoteRuntimeSharedControl({ intentionallyClosed: this.intentionallyClosed, ready: this.isReady(), close, open: () => this.open() })
   }
   private ensureReadyWithTimeout(timeoutMs: number, signal?: AbortSignal): Promise<void> {
-    return ensureSharedControlReady({
-      state: this.state,
-      channel: this.channel,
-      readyWaiters: this.readyWaiters,
+    const open = () => sharedControlReady.openIfChannelClosed(this.channel, () => this.open())
+    return ensureSharedControlReady({ state: this.state, channel: this.channel, readyWaiters: this.readyWaiters, timeoutMs, signal, open })
+  }
+
+  private createChannelEvents(generation: number) {
+    return buildSharedControlChannelEvents({
+      isCurrent: () => this.socketGeneration.isCurrent(generation),
+      environmentId: this.options.environmentId,
+      pendingRequests: this.pendingRequests,
+      subscriptions: this.subscriptions,
+      retiredRequestIds: this.retiredRequestIds,
+      deviceToken: pairing.pairedRuntimeConnectionToken(this.connection),
+      send: (payload) => this.sendEncrypted(payload),
+      binaryChannels: this.binaryChannels,
+      generation,
+      armReadyDeadline: () => this.readiness.armReadyDeadline(generation),
+      onAuthenticating: () => void ((this.state = 'awaiting_authenticated'), this.publishDiagnostics()),
+      onAuthenticated: () => this.markAuthenticated(generation),
+      noteAnswer: () => this.readiness.noteAnswer(),
+      onAnswered: this.options.onAnswered,
+      markRoundTrip: (rttMs) => this.diagnostics.markRoundTrip(rttMs),
+      markClose: (close) => this.diagnostics.markClose(close),
+      handleSocketClosed: this.handleSocketClosed
+    })
+  }
+
+  /** Seamlessly promote an authenticated faster-route channel (e.g. LAN) without dropping `'ready'` state. */
+  tryHotSwapBetterChannel(opener: AuthenticatedRuntimeChannelOpener, timeoutMs = 4_000): Promise<boolean> {
+    const canSwap = () =>
+      canHotSwapReadySharedControl({
+        ready: this.isReady(),
+        intentionallyClosed: this.intentionallyClosed,
+        opening: this.opening,
+        pendingRequestCount: this.pendingRequests.size,
+        subscriptions: this.subscriptions
+      })
+    return executeSharedControlChannelHotSwap({
+      opener,
       timeoutMs,
-      signal,
-      open: () => sharedControlReady.openIfChannelClosed(this.channel, () => this.open())
+      canSwap,
+      promote: (candidate) => {
+        const previous = this.channel
+        const nextGen = this.socketGeneration.begin()
+        this.channel = candidate
+        this.diagnostics.markReady()
+        this.publishDiagnostics()
+        this.readiness.scheduleStableReset(nextGen)
+        this.replaySubscriptions()
+        previous?.close()
+        return this.createChannelEvents(nextGen)
+      }
     })
   }
 
@@ -156,18 +198,6 @@ export class RemoteRuntimeSharedControlConnection {
     this.opening = generation
     const demand = this.readyWaiters.length > 0
     const current = (): boolean => this.socketGeneration.isCurrent(generation)
-    const read = (frame: string | Uint8Array<ArrayBufferLike>): false | void =>
-      current() &&
-      readSharedControlChannelFrame(frame, {
-        environmentId: this.options.environmentId,
-        pendingRequests: this.pendingRequests,
-        subscriptions: this.subscriptions,
-        retiredRequestIds: this.retiredRequestIds,
-        deviceToken: pairing.pairedRuntimeConnectionToken(this.connection),
-        send: (payload) => this.sendEncrypted(payload),
-        binaryChannels: this.binaryChannels,
-        fail: (error) => this.handleSocketClosed(error, generation, 'protocol_error')
-      })
     void openPreparedSharedControlChannel(this.options, {
       current: () => current() && !this.intentionallyClosed,
       prepared: () => void (this.opening = null),
@@ -175,27 +205,7 @@ export class RemoteRuntimeSharedControlConnection {
       refuse: (error) =>
         sharedControlState.rejectSharedControlReadyWaiters(this.readyWaiters, error),
       opener: controlChannelOpener(this.connection, this.options, this.binaryChannels !== null),
-      events: {
-        onTransportOpen: () => current() && this.readiness.armReadyDeadline(generation),
-        onAuthenticating: () => {
-          if (current()) {
-            this.state = 'awaiting_authenticated'
-            this.publishDiagnostics()
-          }
-        },
-        onAuthenticated: () => current() && this.markAuthenticated(generation),
-        onText: read,
-        onBinary: read,
-        onAnswer: () => current() && this.readiness.noteAnswer(),
-        onActivity: () => current() && this.options.onAnswered?.(),
-        onRoundTrip: (rttMs) => current() && this.diagnostics.markRoundTrip(rttMs),
-        onClosed: (error, cause, close) => {
-          if (close && current()) {
-            this.diagnostics.markClose(close)
-          }
-          this.handleSocketClosed(error, generation, cause)
-        }
-      },
+      events: this.createChannelEvents(generation),
       accept: (opened) => {
         if (!opened.ok) {
           this.handleSocketClosed(opened.error, generation, 'socket_error')
@@ -233,7 +243,7 @@ export class RemoteRuntimeSharedControlConnection {
     this.everReady = sharedControlActions.replayRuntimeControlSubscriptions({
       subscriptions: this.subscriptions,
       deviceToken: pairing.pairedRuntimeConnectionToken(this.connection),
-      send: (payload) => this.sendEncrypted(payload),
+      send: this.sendEncrypted,
       tagReplayedResponses: this.everReady
     })
   }
@@ -245,22 +255,14 @@ export class RemoteRuntimeSharedControlConnection {
       retiredRequestIds: this.retiredRequestIds,
       requestId,
       deviceToken: pairing.pairedRuntimeConnectionToken(this.connection),
-      send: (payload) => this.sendEncrypted(payload)
+      send: this.sendEncrypted
     })
   }
 
   private readonly sendEncrypted = (payload: unknown): boolean =>
-    sharedControlProtocol.sendSharedControlEncrypted({
-      state: this.state,
-      channel: this.channel,
-      payload
-    })
+    sharedControlProtocol.sendSharedControlEncrypted({ state: this.state, channel: this.channel, payload })
 
-  private readonly handleSocketClosed: SharedControlTypes.SharedControlSocketClosed = (
-    refused,
-    generation,
-    cause
-  ) => {
+  private readonly handleSocketClosed: SharedControlTypes.SharedControlSocketClosed = (refused, generation, cause) => {
     closeSharedControlAfterError({
       refused,
       socketGeneration: generation,
@@ -268,12 +270,11 @@ export class RemoteRuntimeSharedControlConnection {
       onAuthenticationRejected: this.options.onAuthenticationRejected,
       everReady: this.everReady,
       subscriptions: this.subscriptions,
-      closeSocket: (error) =>
-        this.closeSocket(error, { close: { cause, errorCode: refused.code } }),
+      closeSocket: (error) => this.closeSocket(error, { close: { cause, errorCode: refused.code } }),
       markError: (message) => this.diagnostics.markError(message),
       isClosed: () => this.state === 'closed',
       retry: () => this.scheduleRetry(),
-      publishDiagnostics: () => this.publishDiagnostics()
+      publishDiagnostics: this.publishDiagnostics
     })
   }
 
@@ -296,8 +297,7 @@ export class RemoteRuntimeSharedControlConnection {
 
   private closeSocket(error?: Error, options: SharedControlTypes.CloseSocketOptions = {}): void {
     const notifyEndedStreams = socketClose.closeSharedControlSocket({
-      reportClose: () =>
-        this.diagnostics.markSocketClosed(options.close ?? socketClose.LOCAL_CLOSE),
+      reportClose: () => this.diagnostics.markSocketClosed(options.close ?? socketClose.LOCAL_CLOSE),
       environmentId: this.options.environmentId,
       state: this.state,
       pendingRequests: this.pendingRequests,

@@ -324,7 +324,11 @@ export const NativeChatMentionMenu = memo(function NativeChatMentionMenu({
         onChoose={() => onChoose(path)}
         onHover={room && onHover ? () => onHover(index) : undefined}
         onPointerEnter={member?.id ? () => setHovered(member.id ?? null) : undefined}
-        title={room ? nativeChatMentionTitle(path, room.mentions) : undefined}
+        title={
+          room
+            ? nativeChatMentionTitle(path, [...room.mentions, ...(room.agents ?? [])])
+            : undefined
+        }
         // Room for the Chats action; important, as the row's own px-2 comes later in the CSS.
         className={cn(member && 'items-center', opens && '!pr-20')}
       >

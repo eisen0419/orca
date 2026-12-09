@@ -47,6 +47,8 @@ export function openSharedControlSocket(
       options?: RemoteRuntimeSocketLivenessOptions
       onRoundTrip?: (rttMs: number) => void
     }
+    connectTimeoutMs?: number
+    probeV2?: boolean
   }
 ): { ok: true; socket: RemoteRuntimeWebSocket } | { ok: false; error: RemoteRuntimeClientError } {
   let noteLiveness: () => void = () => {}
@@ -55,51 +57,56 @@ export function openSharedControlSocket(
     noteLiveness()
     callbacks.onActivity?.()
   }
-  const opened = openRemoteRuntimeWebSocket(connection, {
-    onOpen: (ws) => {
-      if (callbacks.getCurrentSocket() === ws) {
-        callbacks.onOpened()
+  const opened = openRemoteRuntimeWebSocket(
+    connection,
+    {
+      onOpen: (ws) => {
+        if (callbacks.getCurrentSocket() === ws) {
+          callbacks.onOpened()
+        }
+      },
+      onClose: (ws, code, reason) => {
+        if (callbacks.getCurrentSocket() === ws) {
+          callbacks.onSocketClosed(
+            // Pending requests fail with this code, which tells callers they were never dispatched.
+            code === ORCAD_IDLE_STOP_CLOSE_CODE
+              ? new RemoteRuntimeClientError(
+                  RUNTIME_IDLE_STOPPED_ERROR_CODE,
+                  RUNTIME_IDLE_STOPPED_MESSAGE
+                )
+              : remoteRuntimeUnavailableError(formatSharedControlCloseMessage(code, reason)),
+            'socket_close',
+            { code, reason: reason.toString() }
+          )
+        }
+      },
+      onError: (ws, error) => {
+        if (callbacks.getCurrentSocket() === ws) {
+          const cause = error.code === 'invalid_runtime_response' ? 'protocol_error' : 'socket_error'
+          callbacks.onSocketClosed(error, cause)
+        }
+      },
+      onFrame: (ws, frame) => {
+        if (callbacks.getCurrentSocket() === ws) {
+          noteActivity()
+          callbacks.onFrame(frame)
+        }
+      },
+      onPong: (ws) => {
+        if (callbacks.getCurrentSocket() === ws) {
+          notePong()
+          callbacks.onActivity?.()
+        }
+      },
+      onPing: (ws) => {
+        if (callbacks.getCurrentSocket() === ws) {
+          noteActivity()
+        }
       }
     },
-    onClose: (ws, code, reason) => {
-      if (callbacks.getCurrentSocket() === ws) {
-        callbacks.onSocketClosed(
-          // Pending requests fail with this code, which tells callers they were never dispatched.
-          code === ORCAD_IDLE_STOP_CLOSE_CODE
-            ? new RemoteRuntimeClientError(
-                RUNTIME_IDLE_STOPPED_ERROR_CODE,
-                RUNTIME_IDLE_STOPPED_MESSAGE
-              )
-            : remoteRuntimeUnavailableError(formatSharedControlCloseMessage(code, reason)),
-          'socket_close',
-          { code, reason: reason.toString() }
-        )
-      }
-    },
-    onError: (ws, error) => {
-      if (callbacks.getCurrentSocket() === ws) {
-        const cause = error.code === 'invalid_runtime_response' ? 'protocol_error' : 'socket_error'
-        callbacks.onSocketClosed(error, cause)
-      }
-    },
-    onFrame: (ws, frame) => {
-      if (callbacks.getCurrentSocket() === ws) {
-        noteActivity()
-        callbacks.onFrame(frame)
-      }
-    },
-    onPong: (ws) => {
-      if (callbacks.getCurrentSocket() === ws) {
-        notePong()
-        callbacks.onActivity?.()
-      }
-    },
-    onPing: (ws) => {
-      if (callbacks.getCurrentSocket() === ws) {
-        noteActivity()
-      }
-    }
-  })
+    callbacks.connectTimeoutMs,
+    callbacks.probeV2 ? { probeV2: true } : undefined
+  )
   if (!opened.ok || !callbacks.liveness) {
     return opened
   }

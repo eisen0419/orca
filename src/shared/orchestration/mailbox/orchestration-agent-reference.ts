@@ -8,9 +8,23 @@ export type OrchestrationAgentReference = {
   agentType?: string
 }
 
+const SPAWN_TARGET_ADDRESS_RE = /^spawn:([a-z0-9_-]+)(?:@([a-zA-Z0-9._-]+))?$/i
+
+export function parseOrchestrationSpawnTargetAddress(
+  address: string
+): { agent: string; hostSelector: string | null } | null {
+  const match = SPAWN_TARGET_ADDRESS_RE.exec(address)
+  if (!match?.[1]) {
+    return null
+  }
+  const hostSelector = match[2] && match[2].toLowerCase() !== 'local' ? match[2] : null
+  return { agent: match[1].toLowerCase(), hostSelector }
+}
+
 export function isPublicOrchestrationAddress(address: string): boolean {
   return (
     /^(?:term_[a-zA-Z0-9_-]+|(?:dispatch|run):[a-zA-Z0-9_-]+)$/.test(address) ||
+    parseOrchestrationSpawnTargetAddress(address) !== null ||
     parseOrcaSessionAddress(address) !== null
   )
 }
@@ -37,6 +51,12 @@ export function agentReferenceToken(reference: OrchestrationAgentReference): str
 
 /** The routing line a sent message ends with, one per mentioned agent. */
 export function agentReferenceNote(label: string, address: string): string {
+  const spawnTarget = parseOrchestrationSpawnTargetAddress(address)
+  if (spawnTarget) {
+    const onFlag = spawnTarget.hostSelector ? ` --on ${spawnTarget.hostSelector}` : ''
+    const scopeLabel = spawnTarget.hostSelector ? 'cross-host target' : 'dispatch target'
+    return `[Orca ${scopeLabel} "${label}": spawn a worker with orca orchestration worker-start --agent ${spawnTarget.agent}${onFlag} --task '<task-id>']`
+  }
   return `[Orca agent "${label}": ${address} — message it with orca orchestration send --to ${address} --subject '<topic>' --body '<message>']`
 }
 

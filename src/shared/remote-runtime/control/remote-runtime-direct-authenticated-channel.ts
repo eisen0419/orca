@@ -48,14 +48,24 @@ export function controlChannelOpener(
 /** A direct socket to the host: its E2EE ready, then token auth, then sealed frames both ways. */
 export function directRuntimeChannelOpener(
   connection: PairedRuntimeConnection,
-  config: { clientCapabilities: readonly string[]; liveness?: RemoteRuntimeSocketLivenessOptions }
+  config: {
+    clientCapabilities: readonly string[]
+    liveness?: RemoteRuntimeSocketLivenessOptions
+    connectTimeoutMs?: number
+    probeV2?: boolean
+  }
 ): AuthenticatedRuntimeChannelOpener {
   return (events) => openDirectRuntimeChannel(connection, config, events)
 }
 
 function openDirectRuntimeChannel(
   connection: PairedRuntimeConnection,
-  config: { clientCapabilities: readonly string[]; liveness?: RemoteRuntimeSocketLivenessOptions },
+  config: {
+    clientCapabilities: readonly string[]
+    liveness?: RemoteRuntimeSocketLivenessOptions
+    connectTimeoutMs?: number
+    probeV2?: boolean
+  },
   events: AuthenticatedRuntimeChannelEvents
 ): ReturnType<AuthenticatedRuntimeChannelOpener> {
   let phase: 'awaiting_ready' | 'awaiting_authenticated' | 'ready' = 'awaiting_ready'
@@ -127,7 +137,9 @@ function openDirectRuntimeChannel(
     onOpened: events.onTransportOpen,
     onFrame,
     onActivity: events.onActivity,
-    liveness: { options: config.liveness, onRoundTrip: events.onRoundTrip }
+    liveness: { options: config.liveness, onRoundTrip: events.onRoundTrip },
+    connectTimeoutMs: config.connectTimeoutMs,
+    probeV2: config.probeV2
   })
   if (!opened.ok) {
     return opened

@@ -45,6 +45,7 @@ import {
   chooseInitialContinuationAgent,
   isContinuationAgentAllowed
 } from './agent-session-continuation-selection'
+import { CrossHostContinuationBar } from './CrossHostContinuationBar'
 
 type AgentSessionContinuationDialogProps = {
   open: boolean
@@ -298,7 +299,7 @@ export function AgentSessionContinuationDialog({
         </DialogHeader>
 
         <div
-          className="grid min-w-0 gap-1.5 outline-none"
+          className="grid min-w-0 gap-1.5 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring"
           ref={agentFieldRef}
           tabIndex={-1}
           role="group"
@@ -369,6 +370,15 @@ export function AgentSessionContinuationDialog({
           ) : null}
         </div>
 
+        <CrossHostContinuationBar
+          request={request}
+          contextMode={contextMode}
+          disabled={controlsDisabled}
+          onCompleted={() => {
+            onOpenChange(false)
+            onStarted?.()
+          }}
+        />
         <DialogFooter>
           <DialogCancel>{t('components.native-chat.question.cancel', 'Cancel')}</DialogCancel>
           <Button

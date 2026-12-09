@@ -15,6 +15,10 @@ import { withCliRuntimeOnPathAsync } from '../../../../shared/shell/command-reso
 import { applyClaudeEnvPatch } from '../../../claude-accounts/runtime-auth/environment'
 import { resolveClaudeCommandAsync } from '../../../codex-cli/command'
 import { withoutInheritedClaudeConfigDir } from './claude-config-dir-pin'
+import {
+  isIsolatedClaudeConfigDir,
+  sanitizeClaudeInheritedHostEnv
+} from '../../cross-host-hygiene/claude-clean-instance-hygiene'
 import { stripInheritedAgentSessionEnv } from '../../../../shared/agent-launch/startup/parent-agent-session-env'
 import { overlayEnvironmentVariables } from '../../../../shared/shell/launch/environment-overlay'
 
@@ -99,7 +103,11 @@ export function claudeChildEnv(
   /** False when the session's seal pairs the CLI runtime itself, behind this app's CLI. */
   { runtimeOnPath = true }: { runtimeOnPath?: boolean } = {}
 ): Record<string, string> {
-  const inherited = withoutInheritedClaudeConfigDir(sources.inheritedEnv, process.platform)
+  const isolatedProfile = isIsolatedClaudeConfigDir(sources.overlay?.CLAUDE_CONFIG_DIR)
+  const inherited = sanitizeClaudeInheritedHostEnv(
+    withoutInheritedClaudeConfigDir(sources.inheritedEnv, process.platform),
+    { isolatedProfile }
+  )
   stripInheritedAgentSessionEnv(inherited)
   const env = decorateEnv(overlayEnvironmentVariables(inherited, sources.overlay, process.platform))
   return runtimeOnPath
@@ -113,7 +121,11 @@ export async function claudeChildEnvAsync(
   decorateEnv: (env: Record<string, string>) => Record<string, string> = (env) => env,
   { runtimeOnPath = true, signal }: { runtimeOnPath?: boolean; signal?: AbortSignal } = {}
 ): Promise<Record<string, string>> {
-  const inherited = withoutInheritedClaudeConfigDir(sources.inheritedEnv, process.platform)
+  const isolatedProfile = isIsolatedClaudeConfigDir(sources.overlay?.CLAUDE_CONFIG_DIR)
+  const inherited = sanitizeClaudeInheritedHostEnv(
+    withoutInheritedClaudeConfigDir(sources.inheritedEnv, process.platform),
+    { isolatedProfile }
+  )
   stripInheritedAgentSessionEnv(inherited)
   const env = decorateEnv(overlayEnvironmentVariables(inherited, sources.overlay, process.platform))
   return runtimeOnPath

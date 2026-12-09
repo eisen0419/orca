@@ -38,6 +38,11 @@ import { declarePairedDesktopAccount } from './paired-desktop-account-declaratio
 import * as relayLink from './runtime-environment-relay-link'
 import { noteOneLinkHostCapabilities } from './runtime-environment-one-link'
 import { noteRemoteRuntimeConnectionReady } from './runtime-environment-connection-ready'
+import {
+  refreshDiscoveredDirectEndpoints,
+  startEnvironmentUpgradeMonitor,
+  stopEnvironmentUpgradeMonitor
+} from '../../../../shared/remote-runtime/control/multi-route-upgrade-monitor'
 
 import { noteRuntimeEnvironmentTransportPublished } from './runtime-environment-transport-publication'
 import {
@@ -210,6 +215,7 @@ export function subscribeRemoteRuntimeSharedControlRequest<TResult>(
 }
 
 export function closeRemoteRuntimeSharedControlConnection(environmentId: string): void {
+  stopEnvironmentUpgradeMonitor(environmentId)
   relayLink.releaseRemoteRuntimeOneLink(environmentId)
   const cached = sharedControlConnections.get(environmentId)
   sharedControlConnections.delete(environmentId)
@@ -288,34 +294,29 @@ function getSharedControlConnection(
             connection.request(method, params, timeoutMs)
           declarePairedDesktopAccount(request)
           noteRemoteRuntimeConnectionReady(environmentId)
+          refreshDiscoveredDirectEndpoints(environmentId, connection)
           await declareWslHostClient(environmentId, request)
         },
         // Wall-clock time includes suspend, expiring pre-sleep answers.
-        onAnswered: () => {
-          answeredAt = Date.now()
-        },
+        onAnswered: () => void (answeredAt = Date.now()),
         onDiagnosticsChanged: (diagnostics) => {
           if (getRuntimeEnvironmentTransportGeneration(environmentId) !== transportGeneration) {
             return
           }
-          publishRuntimeEnvironmentDiagnostics({
-            environmentId,
-            transportGeneration,
-            diagnostics
-          })
+          publishRuntimeEnvironmentDiagnostics({ environmentId, transportGeneration, diagnostics })
           noteRuntimeEnvironmentSharedControlContact(environmentId, diagnostics)
-          getOwnedRuntimeEnvironmentStatusOwner(environmentId)?.connectionChanged(
+          const status =
             diagnostics.state === 'ready'
               ? 'ready'
               : diagnostics.state === 'closed' || diagnostics.state === 'reconnecting'
                 ? 'disconnected'
-                : 'connecting',
-            diagnostics
-          )
+                : 'connecting'
+          getOwnedRuntimeEnvironmentStatusOwner(environmentId)?.connectionChanged(status, diagnostics)
         }
       })
     cached = { pairingKey, answeredAt: () => answeredAt, connection }
     sharedControlConnections.set(environmentId, cached)
+    startEnvironmentUpgradeMonitor(environmentId, pairedConnection, connection, ELECTRON_REMOTE_RUNTIME_CLIENT_CAPABILITIES)
     noteRuntimeEnvironmentTransportPublished(environmentId)
     relayLink.claimRelayOneLink(environmentId, pairedConnection, connection)
     const entry = cached

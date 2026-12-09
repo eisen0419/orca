@@ -34,9 +34,10 @@ export function openRemoteRuntimeWebSocket(
   connection: PairedRuntimeConnection,
   callbacks: RemoteRuntimeWebSocketCallbacks,
   // Override for connect-bound tests without waiting the production timeout.
-  connectTimeoutMs?: number
+  connectTimeoutMs?: number,
+  handshakeOptions?: { probeV2?: boolean }
 ): { ok: true; socket: RemoteRuntimeWebSocket } | { ok: false; error: RemoteRuntimeClientError } {
-  const opened = createSocket(connection, connectTimeoutMs)
+  const opened = createSocket(connection, connectTimeoutMs, handshakeOptions)
   if (!opened.ok) {
     return opened
   }
@@ -89,7 +90,8 @@ function ignoreLateSocketError(): void {}
 
 function createSocket(
   connection: PairedRuntimeConnection,
-  connectTimeoutMs?: number
+  connectTimeoutMs?: number,
+  handshakeOptions?: { probeV2?: boolean }
 ):
   | { ok: true; ws: WebSocket; handshake: PairedE2EEClientHandshake }
   | { ok: false; error: RemoteRuntimeClientError } {
@@ -99,7 +101,7 @@ function createSocket(
   }
   let handshake: PairedE2EEClientHandshake
   try {
-    handshake = createRemoteRuntimeClientHandshake(connection.hostPublicKeyB64)
+    handshake = createRemoteRuntimeClientHandshake(connection.hostPublicKeyB64, handshakeOptions)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {

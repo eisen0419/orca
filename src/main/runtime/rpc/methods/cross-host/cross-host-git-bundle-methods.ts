@@ -48,7 +48,9 @@ export const CROSS_HOST_GIT_BUNDLE_METHODS = [
         bundleBase64: params.bundleBase64,
         branch: params.branch,
         headSha: params.headSha,
-        fileDelta: params.fileDelta
+        fileDelta: params.fileDelta,
+        stagedPaths: params.stagedPaths,
+        allowDivergedTarget: params.allowDivergedTarget
       })
     }
   })

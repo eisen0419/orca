@@ -134,7 +134,9 @@ export const KnownRuntimeEnvironmentSchema = lazyZodSchema(() =>
     orcadDeployment: OrcadDeploymentLinkSchema.optional(),
     /** When a migration into this managed server began committing; older snapshots predate it. */
     orcadMigratedAt: z.string().datetime().optional(),
-    reconciliation: RuntimeEnvironmentReconciliationRecordSchema.optional()
+    reconciliation: RuntimeEnvironmentReconciliationRecordSchema.optional(),
+    /** Dedicated always-on remote server; fast-recovers transient probe blips and sorts ahead of ad-hoc laptops. */
+    alwaysOn: z.boolean().optional()
   })
     .refine(
       ({ pendingSshAccessOperation, sshAccess, orcadDeployment, connectionDependency }) =>

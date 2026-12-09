@@ -52,7 +52,9 @@ const SidecarEntrySchema = lazyZodSchema(() =>
     orcadMigratedAt: z.string().datetime().optional(),
     // Keeps the overlaid pairing revision monotonic after the access that raised it is removed.
     pairingRevisionFloor: z.number().finite().optional(),
-    reconciliation: RuntimeEnvironmentReconciliationRecordSchema.optional()
+    reconciliation: RuntimeEnvironmentReconciliationRecordSchema.optional(),
+    // Always-on server classification (e.g. dedicated headless Mac mini / workstation), kept in sidecar so stock builds never strip it.
+    alwaysOn: z.boolean().optional()
   })
 )
 
@@ -208,7 +210,8 @@ export function overlayRuntimeEnvironmentSidecar(
       : {}),
     ...(current.orcadDeployment ? { orcadDeployment: current.orcadDeployment } : {}),
     ...(current.orcadMigratedAt ? { orcadMigratedAt: current.orcadMigratedAt } : {}),
-    ...(current.reconciliation ? { reconciliation: current.reconciliation } : {})
+    ...(current.reconciliation ? { reconciliation: current.reconciliation } : {}),
+    ...(current.alwaysOn !== undefined ? { alwaysOn: current.alwaysOn } : {})
   })
   return overlaid.success ? overlaid.data : base
 }
@@ -255,6 +258,7 @@ export function writeRuntimeEnvironmentSidecarEntry(
       entry.orcadDeployment !== undefined ||
       entry.orcadMigratedAt !== undefined ||
       entry.reconciliation !== undefined ||
+      entry.alwaysOn !== undefined ||
       (entry.pairingRevisionFloor ?? basePairingRevision) > basePairingRevision)
   if (entry && hasState) {
     const { pendingBinding: _staleTarget, ...state } = entry

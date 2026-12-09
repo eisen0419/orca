@@ -17,6 +17,7 @@ type ProbeRecord = {
 }
 
 const PROBE_FAILURE_RETRY_MS = 60_000
+const ALWAYS_ON_PROBE_FAILURE_RETRY_MS = 5_000
 const probeCache = new Map<string, ProbeRecord>()
 const inflightProbes = new Map<string, Promise<boolean>>()
 const probeListeners = new Set<() => void>()
@@ -137,7 +138,10 @@ export function useRowsWithPairedRemoteClaude(
   return pairedRow ? [pairedRow, ...baseRows.filter((row) => row.agent !== 'claude')] : baseRows
 }
 
-function rankPairedClaudeEnvironment(name: string): number {
+function rankPairedClaudeEnvironment(name: string, alwaysOn?: boolean): number {
+  if (alwaysOn) {
+    return -1
+  }
   const lower = name.toLowerCase()
   if (lower.includes('macmini') || lower.includes('mac-mini')) {
     return 0
@@ -162,6 +166,7 @@ export function usePairedRemoteClaudeRow(enabled: boolean): NewTabAgentMenuRow |
         .map((env) => ({
           id: env.id,
           name: env.name,
+          alwaysOn: env.alwaysOn === true,
           revision: env.pairingRevision ?? env.createdAt
         })),
     [rawEnvironments, removedIds]
@@ -177,7 +182,8 @@ export function usePairedRemoteClaudeRow(enabled: boolean): NewTabAgentMenuRow |
     for (const env of environments) {
       const cacheKey = `${env.id}:${env.revision}`
       const cached = probeCache.get(cacheKey)
-      if (cached && (cached.settled || now - cached.checkedAt < PROBE_FAILURE_RETRY_MS)) {
+      const retryMs = env.alwaysOn ? ALWAYS_ON_PROBE_FAILURE_RETRY_MS : PROBE_FAILURE_RETRY_MS
+      if (cached && (cached.settled || now - cached.checkedAt < retryMs)) {
         continue
       }
       const runtimeHostId = toRuntimeExecutionHostId(env.id)
@@ -197,7 +203,9 @@ export function usePairedRemoteClaudeRow(enabled: boolean): NewTabAgentMenuRow |
       return null
     }
     const ordered = [...environments].sort(
-      (a, b) => rankPairedClaudeEnvironment(a.name) - rankPairedClaudeEnvironment(b.name)
+      (a, b) =>
+        rankPairedClaudeEnvironment(a.name, a.alwaysOn) -
+        rankPairedClaudeEnvironment(b.name, b.alwaysOn)
     )
     for (const env of ordered) {
       const runtimeHostId = toRuntimeExecutionHostId(env.id)

@@ -118,4 +118,60 @@ describe('cross-host-git-bundle', () => {
     await expect(stat(join(targetDir, 'obsolete.txt'))).rejects.toThrow()
     await expect(stat(join(targetDir, '.env.local'))).rejects.toThrow()
   })
+
+  it('preserves 3-state (HEAD + Staged Index + Working Tree) across bundle apply and refuses non-fast-forward target divergence', async () => {
+    const originDir = await makeTempDir('orca-3state-origin-')
+    await git(originDir, ['init', '--bare', '-b', 'main'])
+
+    const sourceDir = await makeTempDir('orca-3state-src-')
+    await git(sourceDir, ['init', '-b', 'main'])
+    await git(sourceDir, ['config', 'user.name', 'Test User'])
+    await git(sourceDir, ['config', 'user.email', 'test@orca.local'])
+    await git(sourceDir, ['remote', 'add', 'origin', originDir])
+
+    await writeFile(join(sourceDir, 'partial.ts'), 'export const step = 0\n')
+    await git(sourceDir, ['add', '.'])
+    await git(sourceDir, ['commit', '-m', 'base'])
+    await git(sourceDir, ['push', '-u', 'origin', 'main'])
+
+    const targetDir = await makeTempDir('orca-3state-dst-')
+    await git(targetDir, ['clone', originDir, '.'])
+    await git(targetDir, ['config', 'user.name', 'Test User'])
+    await git(targetDir, ['config', 'user.email', 'test@orca.local'])
+
+    // Stage v1 in index, then write v2 unstaged in working tree (MM state)
+    await writeFile(join(sourceDir, 'partial.ts'), 'export const step = 1\n')
+    await git(sourceDir, ['add', 'partial.ts'])
+    await writeFile(join(sourceDir, 'partial.ts'), 'export const step = 2\n')
+
+    const snapshot = await createCrossHostGitSnapshot(sourceDir)
+    expect(snapshot.stagedPaths).toContain('partial.ts')
+
+    const applied = await applyCrossHostGitSnapshot(targetDir, {
+      bundleBase64: snapshot.bundleBase64,
+      branch: snapshot.branch,
+      headSha: snapshot.headSha,
+      fileDelta: snapshot.fileDelta,
+      stagedPaths: snapshot.stagedPaths
+    })
+    expect(applied.appliedBundle).toBe(true)
+    // Working tree has step = 2, while git index (:0:partial.ts) has step = 1!
+    expect(await readFile(join(targetDir, 'partial.ts'), 'utf8')).toBe('export const step = 2\n')
+    expect(await git(targetDir, ['show', ':0:partial.ts'])).toBe('export const step = 1')
+
+    // Now create an unpushed diverging commit on targetDir and verify fast-forward safety refuses overwrite
+    await git(targetDir, ['reset', '--hard', 'HEAD'])
+    await writeFile(join(targetDir, 'local-only.ts'), 'export const local = true\n')
+    await git(targetDir, ['add', 'local-only.ts'])
+    await git(targetDir, ['commit', '-m', 'local diverged commit'])
+
+    await expect(
+      applyCrossHostGitSnapshot(targetDir, {
+        bundleBase64: snapshot.bundleBase64,
+        branch: snapshot.branch,
+        headSha: snapshot.headSha,
+        fileDelta: snapshot.fileDelta
+      })
+    ).rejects.toThrow(/diverged/i)
+  })
 })

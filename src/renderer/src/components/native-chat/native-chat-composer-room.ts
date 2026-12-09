@@ -13,7 +13,8 @@ import {
 } from '../../../../shared/native-chat/input/native-chat-room-mentions'
 import {
   nativeChatMentionValue,
-  type NativeChatComposerRoom
+  type NativeChatComposerRoom,
+  type NativeChatRoomMention
 } from './composer/native-chat-composer-types'
 import type { NativeChatComposerNotice } from './composer/controls/native-chat-composer-notice'
 import { useBotChatPillChecks } from './native-chat-mention-chats'
@@ -36,23 +37,31 @@ import {
 import { useNativeChatMentionChatDrill } from './composer/pickers/use-native-chat-mention-chat-drill'
 import { nativeChatMentionChatOptions } from './composer/pickers/NativeChatMentionChatList'
 import type { NativeChatMentionToken } from './composer/editor/native-chat-composer-input'
+import { useCrossHostComposerAgentMentions } from './cross-host-composer-mentions'
 
 const memberOf = (room: NativeChatComposerRoom | undefined, value: string) =>
   room?.mentions.find((mention) => nativeChatMentionValue(mention) === value)
 
 const NO_MATCHES: NativeChatMentionFiles = { files: [], loading: false, failed: false }
 const NO_NOTICES: readonly NativeChatComposerNotice[] = []
+const EMPTY_AGENT_MENTIONS: readonly NativeChatRoomMention[] = []
 
 /** While a pickable member's name matches, an `@` query may hold spaces (`@eng n`). */
 export function useNativeChatMentionNameMatches(
   ownRoom: NativeChatComposerRoom | undefined
 ): ((query: string) => boolean) | undefined {
   const botChatRoom = useContext(NativeChatBotChatRoomContext)
+  const crossHostAgents = useCrossHostComposerAgentMentions()
   const mentions = (ownRoom ?? botChatRoom)?.mentions
-  return useMemo(
-    () => (mentions ? (query: string) => nativeChatRoomNameMatches(mentions, query) : undefined),
-    [mentions]
-  )
+  const agents = !ownRoom || ownRoom.withFiles ? crossHostAgents.mentions : EMPTY_AGENT_MENTIONS
+  return useMemo(() => {
+    if (!mentions && agents.length === 0) {
+      return undefined
+    }
+    return (query: string) =>
+      Boolean(mentions && nativeChatRoomNameMatches(mentions, query)) ||
+      (agents.length > 0 && nativeChatRoomNameMatches(agents, query))
+  }, [mentions, agents])
 }
 
 /** `@` names workspace files, or in a room its members (the owner's bots above the files in any other
@@ -84,7 +93,12 @@ export function useNativeChatComposerMentions(
   // Other chats list the owner's bots (a bot's own chat, its other bots); a group room brings its own members.
   const botChatRoom = useContext(NativeChatBotChatRoomContext)
   const chatPicker = useContext(NativeChatBotChatPickerContext)
+  const crossHostAgents = useCrossHostComposerAgentMentions()
   const room = ownRoom ?? botChatRoom
+  const activeAgentMentions = useMemo(
+    () => (!ownRoom || ownRoom.withFiles ? crossHostAgents.mentions : []),
+    [ownRoom, crossHostAgents.mentions]
+  )
   // A group room keeps its own `@name` recipients: its members' chats are never offered there.
   const drillPicker = ownRoom ? undefined : chatPicker
   const complete = useCallback(
@@ -116,24 +130,53 @@ export function useNativeChatComposerMentions(
     () => (room && query !== null ? rankNativeChatRoomMembers(room.mentions, query, recent) : null),
     [room, query, recent]
   )
+  const rankedAgents = useMemo(
+    () =>
+      activeAgentMentions.length > 0 && query !== null
+        ? rankNativeChatRoomMembers(activeAgentMentions, query, recent)
+        : null,
+    [activeAgentMentions, query, recent]
+  )
   const pickable = useMemo(
     () => ranked?.matches.filter((match) => !match.unavailable).map((match) => match.value) ?? [],
     [ranked]
   )
+  const pickableAgents = useMemo(
+    () =>
+      rankedAgents?.matches.filter((match) => !match.unavailable).map((match) => match.value) ?? [],
+    [rankedAgents]
+  )
   const mentionFiles = useMemo<NativeChatMentionFiles>(() => {
     if (!room) {
-      return workspaceFiles
+      if (activeAgentMentions.length === 0 || query === null) {
+        return workspaceFiles
+      }
+      return fileQuery === null
+        ? { files: pickableAgents, loading: false, failed: false }
+        : { ...workspaceFiles, files: [...pickableAgents, ...workspaceFiles.files] }
     }
     if (room.withFiles) {
       return fileQuery === null
-        ? { files: pickable, loading: false, failed: false }
-        : { ...workspaceFiles, files: [...pickable, ...workspaceFiles.files] }
+        ? { files: [...pickable, ...pickableAgents], loading: false, failed: false }
+        : {
+            ...workspaceFiles,
+            files: [...pickable, ...pickableAgents, ...workspaceFiles.files]
+          }
     }
     return query === null ? NO_MATCHES : { files: pickable, loading: false, failed: false }
-  }, [room, query, fileQuery, pickable, workspaceFiles])
+  }, [room, query, fileQuery, pickable, pickableAgents, activeAgentMentions.length, workspaceFiles])
   const botIdOf = useCallback((value: string) => memberOf(room, value)?.id ?? null, [room])
   const chooseMention = useCallback(
     (value: string) => {
+      const agentReference = crossHostAgents.referenceOf(value)
+      if (agentReference) {
+        const agentMember = crossHostAgents.mentionOf(value)
+        if (agentMember) {
+          recordNativeChatRecentMention(agentMember.recentKey ?? agentMember.name)
+        }
+        completeMention(value, agentReference)
+        return
+      }
       const id = botIdOf(value)
       // The chat's own bot alone is this chat's bot: its row opens its other chats instead.
       if (id !== null && drillPicker && id === drillPicker.selfId) {
@@ -154,28 +197,31 @@ export function useNativeChatComposerMentions(
         completeMention(value, picked)
       }
     },
-    [botIdOf, drillPicker, drill, completeMention, room, ownRoom, botChatRoom]
+      [botIdOf, drillPicker, drill, completeMention, room, ownRoom, botChatRoom, crossHostAgents]
   )
 
   const chosen = useBotChatPillChecks(draft, chatPicker)
-  const roomContext = useMemo<ContextType<typeof NativeChatRoomContext>>(
-    () =>
-      room
-        ? {
-            replies: room.replies?.(draft) ?? null,
-            mentions: room.mentions,
-            withFiles: room.withFiles === true,
-            unavailable:
-              ranked?.matches.filter((match) => match.unavailable).map((match) => match.value) ??
-              [],
-            matches: ranked?.matches,
-            recentCount: ranked?.recentCount ?? 0,
-            query: query ?? '',
-            ...(drillPicker ? { chats: { picker: drillPicker, drill } } : {})
-          }
-        : null,
-    [room, draft, ranked, query, drillPicker, drill]
-  )
+  const roomContext = useMemo<ContextType<typeof NativeChatRoomContext>>(() => {
+    if (!room && activeAgentMentions.length === 0) {
+      return null
+    }
+    const combinedMatches =
+      ranked || rankedAgents
+        ? [...(ranked?.matches ?? []), ...(rankedAgents?.matches ?? [])]
+        : undefined
+    return {
+      replies: room?.replies?.(draft) ?? null,
+      mentions: room?.mentions ?? [],
+      ...(activeAgentMentions.length > 0 ? { agents: activeAgentMentions } : {}),
+      withFiles: room ? room.withFiles === true : true,
+      unavailable:
+        ranked?.matches.filter((match) => match.unavailable).map((match) => match.value) ?? [],
+      matches: combinedMatches,
+      recentCount: ranked?.recentCount ?? 0,
+      query: query ?? '',
+      ...(room && drillPicker ? { chats: { picker: drillPicker, drill } } : {})
+    }
+  }, [room, activeAgentMentions, draft, ranked, rankedAgents, query, drillPicker, drill])
 
   const handleKey = useCallback(
     (event: KeyboardEvent<HTMLElement>, activeSuggestion: number): boolean => {

@@ -80,6 +80,9 @@ export function denyRpcMethodForCaller(
   if (scope.relayCredentialSelf && RELAY_CREDENTIAL_SELF_METHODS.has(methodName)) {
     return null
   }
+  if (scope.kind === 'runtime-paired' && methodName === 'pairing.getDirectEndpoints') {
+    return null
+  }
   return !RUNTIME_PAIRED_STANDARD.has(permission) &&
     !scope.grants.some((grant) => grant === permission)
     ? `Method '${methodName}' needs the '${permission}' permission, which this paired client was not granted when it paired.`

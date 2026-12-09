@@ -11,6 +11,7 @@ import {
   BASELINE_CAPTURE_BUDGET_MS,
   type CheckpointTimeoutTracker
 } from './rewind-checkpoint-budget'
+import { captureClaudeAutoMemoryCheckpoint } from './claude-auto-memory-checkpoint'
 import type { RewindCheckpointRow, RewindCheckpointStorage } from './rewind-checkpoint-storage'
 
 export async function saveRewindCheckpointRow(
@@ -51,6 +52,7 @@ export async function executeRewindCheckpointCapture(input: {
   checkpointRef: string
   lockKey: string
   baseRow: Omit<RewindCheckpointRow, 'status'>
+  claudeConfigDir?: string | null
   signal: AbortSignal
 }): Promise<void> {
   const { storage, logger, timeouts, sessionId, cwd, wslDistro, checkpointRef, lockKey, baseRow } =
@@ -86,6 +88,22 @@ export async function executeRewindCheckpointCapture(input: {
     ))
   ) {
     timeouts.clear(lockKey)
+    if (input.claudeConfigDir && !wslDistro) {
+      await captureClaudeAutoMemoryCheckpoint({
+        claudeConfigDir: input.claudeConfigDir,
+        sessionId,
+        itemId: baseRow.itemId,
+        cwd,
+        signal: input.signal
+      }).catch((error) => {
+        logger.warn('capturing Claude auto-memory checkpoint failed', {
+          scope: 'rewind-checkpoint-capture',
+          sessionId,
+          itemId: baseRow.itemId,
+          error
+        })
+      })
+    }
     await saveRow(
       {
         ...baseRow,
@@ -98,6 +116,22 @@ export async function executeRewindCheckpointCapture(input: {
   }
   const captured = await captureGitCheckpoint(target, checkpointRef)
   timeouts.clear(lockKey)
+  if (input.claudeConfigDir && !wslDistro) {
+    await captureClaudeAutoMemoryCheckpoint({
+      claudeConfigDir: input.claudeConfigDir,
+      sessionId,
+      itemId: baseRow.itemId,
+      cwd,
+      signal: input.signal
+    }).catch((error) => {
+      logger.warn('capturing Claude auto-memory checkpoint failed', {
+        scope: 'rewind-checkpoint-capture',
+        sessionId,
+        itemId: baseRow.itemId,
+        error
+      })
+    })
+  }
   await saveRow(
     {
       ...baseRow,

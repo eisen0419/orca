@@ -19,6 +19,14 @@ import type { PairedRuntimeConnection } from '../../../../shared/remote-runtime/
 import { isRuntimeRelayEndpoint } from '../../../../shared/remote-runtime/pairing/runtime-relay-endpoint'
 import { RemoteRuntimeClientError } from '../../../../shared/remote-runtime/remote-runtime-client-error'
 import type { SharedHostLinkEntry } from '../../../../shared/remote-runtime/relay/client/shared-host-relay-link'
+import {
+  buildCandidateChannelOpeners,
+  createMultiRouteChannelOpener
+} from '../../../../shared/remote-runtime/control/multi-route-channel-racer'
+import {
+  buildRankedCandidateConnections,
+  getDiscoveredDirectEndpoints
+} from '../../../../shared/remote-runtime/control/multi-route-endpoint-ranking'
 import { NODE_RELAY_CLIENT_PLATFORM } from '../../../../shared/remote-runtime/relay/client/node/node-relay-client-platform'
 import { pairedRuntimeConnectionIdentity } from '../../../../shared/remote-runtime/pairing/paired-runtime-connection'
 
@@ -116,11 +124,26 @@ export function controlLinkOptions(
   if (openChannel) {
     dialMemories.set(environmentId, memory)
   }
+  const multiRouteOpenChannel = (clientCapabilities: readonly string[]) =>
+    createMultiRouteChannelOpener(
+      () => {
+        const extra = getDiscoveredDirectEndpoints(environmentId)
+        const ranked = buildRankedCandidateConnections(connection, extra)
+        return buildCandidateChannelOpeners(ranked, {
+          clientCapabilities,
+          relayOpener: openChannel ? openChannel(clientCapabilities) : null
+        })
+      },
+      { environmentId }
+    )
   if (openChannel) {
-    // Its link is all a Relay host has, so it always carries channels; the opener decides per dial.
-    return { binaryChannels: true, openChannel }
+    // Relay host can still race discovered LAN/Tailscale direct endpoints with a 500 ms LAN head start.
+    return { binaryChannels: true, openChannel: multiRouteOpenChannel }
   }
-  return { binaryChannels: remoteRuntimeOneLinkAllowed(environmentId, connection) }
+  return {
+    binaryChannels: remoteRuntimeOneLinkAllowed(environmentId, connection),
+    openChannel: multiRouteOpenChannel
+  }
 }
 
 /**

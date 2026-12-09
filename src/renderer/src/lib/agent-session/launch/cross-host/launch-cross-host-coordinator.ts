@@ -39,7 +39,7 @@ export {
   sanitizeCrossHostSlug
 }
 
-async function callRemoteRuntime<T>(
+export async function callRemoteRuntime<T>(
   environmentId: string,
   method: string,
   params?: unknown,
@@ -190,7 +190,8 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
         bundleBase64: snapshot.bundleBase64,
         branch: snapshot.branch,
         headSha: snapshot.headSha,
-        fileDelta: snapshot.fileDelta
+        fileDelta: snapshot.fileDelta,
+        ...(snapshot.stagedPaths ? { stagedPaths: snapshot.stagedPaths } : {})
       })
 
       if (bundleApply.ok) {

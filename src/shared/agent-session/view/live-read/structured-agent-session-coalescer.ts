@@ -7,6 +7,16 @@ import {
 
 export const STRUCTURED_AGENT_SESSION_CLIENT_COALESCE_MS = 48
 
+function isCoalescibleLiveRow(item: BatchRow): boolean {
+  if (item.body.kind === 'message') {
+    return item.body.role === 'assistant' || item.body.role === 'reasoning'
+  }
+  if (item.body.kind === 'tool-call') {
+    return item.body.state === 'running'
+  }
+  return false
+}
+
 function bypassCoalescing(event: AgentSessionSubscribeEvent): boolean {
   return (
     event.type !== 'batch' ||
@@ -14,12 +24,8 @@ function bypassCoalescing(event: AgentSessionSubscribeEvent): boolean {
     event.queuedMessages !== undefined ||
     event.currentRequests !== undefined ||
     event.batch.removedItemIds.length > 0 ||
-    // Replies and reasoning are what stream; every other row applies at once.
-    event.batch.items.some(
-      (item) =>
-        item.body.kind !== 'message' ||
-        (item.body.role !== 'assistant' && item.body.role !== 'reasoning')
-    )
+    // Streaming assistant replies, reasoning, and running command/tool stdout coalesce; terminal settlements apply at once.
+    event.batch.items.some((item) => !isCoalescibleLiveRow(item))
   )
 }
 

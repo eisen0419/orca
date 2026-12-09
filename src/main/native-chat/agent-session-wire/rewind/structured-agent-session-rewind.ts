@@ -238,13 +238,13 @@ export async function rewindStructuredAgentSession(
             }
             return rewindRefusal(reason)
           }
-          const { filesRestored, filesRollbackIncomplete } = await finalizeStructuredRewindFiles(
-            context,
-            sessionId,
-            fence,
-            prepared,
-            restoreFiles
-          )
+          const { filesRestored, filesRollbackIncomplete, refusedReason } =
+            await finalizeStructuredRewindFiles(context, sessionId, fence, prepared, restoreFiles, {
+              canRefuseOnRestoreFailure: !('beforeTurnId' in cut)
+            })
+          if (refusedReason) {
+            return rewindRefusal(refusedReason)
+          }
           const journal = context.sessions.get(sessionId)!.journal
           await attachContext.runtimeState.flushEventSink(sessionId)
           await recoverStructuredRewind(

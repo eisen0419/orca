@@ -11,6 +11,7 @@ import {
   type ClaudeReadOnlyOptions,
   claudeReadOnlyOptions
 } from '../../claude-structured-read-only-options'
+import { createDangerousRmPreToolUseHook } from '../../cross-host-hygiene/claude-clean-instance-hygiene'
 import type { ClaudeLaunchFlags } from './claude-structured-launch-flags'
 
 /** What a chat adds over the base launch: its instructions, a read-only session's limits, and a
@@ -23,9 +24,10 @@ export async function claudeBotSessionOptions(
   },
   linked: readonly LinkedSkillProject[],
   tools: SessionMcpTools,
-  { refused, mcpServersDelivery }: Pick<ClaudeLaunchFlags, 'refused' | 'mcpServersDelivery'>
+  { refused, mcpServersDelivery }: Pick<ClaudeLaunchFlags, 'refused' | 'mcpServersDelivery'>,
+  workspaceCwd?: string
 ): Promise<
-  Pick<ClaudeAgentSdkOptions, 'systemPrompt' | 'mcpServers' | 'mcpServersDelivery'> &
+  Pick<ClaudeAgentSdkOptions, 'systemPrompt' | 'mcpServers' | 'mcpServersDelivery' | 'hooks'> &
     ClaudeReadOnlyOptions
 > {
   // Claude loads every linked project's skills, so the section lists none as unloaded.
@@ -39,11 +41,19 @@ export async function claudeBotSessionOptions(
         .filter(Boolean)
         .join('\n\n')
     : own
+  const readOnlyOpts = basis.readOnly ? claudeReadOnlyOptions(basis.readOnly) : undefined
+  const rmGuardEntry = workspaceCwd
+    ? [{ matcher: 'Bash', hooks: [createDangerousRmPreToolUseHook(workspaceCwd)] }]
+    : []
+  const combinedPreToolUse = [...rmGuardEntry, ...(readOnlyOpts?.hooks?.PreToolUse ?? [])]
   return {
     ...(instructions
       ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: instructions } }
       : {}),
-    ...(basis.readOnly ? claudeReadOnlyOptions(basis.readOnly) : {}),
+    ...readOnlyOpts,
+    ...(combinedPreToolUse.length > 0
+      ? { hooks: { ...readOnlyOpts?.hooks, PreToolUse: combinedPreToolUse } }
+      : {}),
     ...(tools.servers.length > 0 && !toolsOff
       ? { mcpServers: claudeLaunchServers(tools), mcpServersDelivery }
       : {})

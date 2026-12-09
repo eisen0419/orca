@@ -1,4 +1,7 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { waitForPromiseWithSignal } from '../../../shared/concurrency/abort-signal-reason'
+import { agentSessionAccountHomePath } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import { agentJournalSubmissionKey } from '../../../shared/agent-session/journal/agent-session-journal-item-key'
 import type { AgentSessionRewindCheckpointAvailability } from '../../../shared/agent-session/lifecycle/rewind/agent-session-rewind'
 import type { AgentSessionRewindReason } from '../../../shared/agent-session/lifecycle/rewind/agent-session-rewind-reasons'
@@ -7,6 +10,10 @@ import type {
   StructuredAgentSessionHostSession
 } from '../agent-session-wire/host/structured-agent-session-host-types'
 import { hostStructuredAgentSessionCurrentWork } from '../agent-session-wire/observations/structured-agent-session-host-current-work'
+import {
+  deleteClaudeAutoMemorySessionCheckpoints,
+  pruneClaudeAutoMemoryCheckpoints
+} from './claude-auto-memory-checkpoint'
 import { rewindCheckpointStorage } from './rewind-checkpoint-storage'
 import { RewindCheckpointService, type RewindFileRestoreOutcome } from './rewind-checkpoint-service'
 import {
@@ -71,6 +78,14 @@ export function createStructuredAgentSessionRewindCheckpoints(
       )
     }
     return service
+  }
+
+  const resolveClaudeConfigDir = (sessionId: string): string | null => {
+    const record = readHost().deps.store.getRecord(sessionId)
+    if (!record || record.provider !== 'claude') {
+      return null
+    }
+    return agentSessionAccountHomePath(record.accountHome ?? null) ?? join(homedir(), '.claude')
   }
 
   const resolveSessionDirectory = async (
@@ -232,6 +247,7 @@ export function createStructuredAgentSessionRewindCheckpoints(
         cwd: dir.cwd,
         wslDistro: dir.wslDistro,
         ...(workspaceId !== undefined ? { workspaceId } : {}),
+        claudeConfigDir: resolveClaudeConfigDir(sessionId),
         signal
       })
     },
@@ -246,11 +262,17 @@ export function createStructuredAgentSessionRewindCheckpoints(
         itemId,
         operationId,
         ...(workspaceId !== undefined ? { workspaceId } : {}),
+        claudeConfigDir: resolveClaudeConfigDir(sessionId),
         isWorkspaceBusy
       })
     },
-    pruneAfterRewind: (sessionId, removedItemIds) =>
-      getService().pruneAfterRewind(sessionId, removedItemIds),
+    pruneAfterRewind: async (sessionId, removedItemIds) => {
+      const claudeConfigDir = resolveClaudeConfigDir(sessionId)
+      if (claudeConfigDir) {
+        void pruneClaudeAutoMemoryCheckpoints(claudeConfigDir, sessionId, removedItemIds)
+      }
+      await getService().pruneAfterRewind(sessionId, removedItemIds)
+    },
     wrapObserveCommittedRows: (upstream) => (sessionId, journal, rows) => {
       upstream?.(sessionId, journal, rows)
       const removed = rows?.publication?.removedItemIds
@@ -268,6 +290,12 @@ export function createStructuredAgentSessionRewindCheckpoints(
         }
       }
     },
-    deleteSessionCheckpoints: (sessionId) => getService().deleteSessionCheckpoints(sessionId)
+    deleteSessionCheckpoints: async (sessionId) => {
+      const claudeConfigDir = resolveClaudeConfigDir(sessionId)
+      if (claudeConfigDir) {
+        void deleteClaudeAutoMemorySessionCheckpoints(claudeConfigDir, sessionId)
+      }
+      await getService().deleteSessionCheckpoints(sessionId)
+    }
   }
 }

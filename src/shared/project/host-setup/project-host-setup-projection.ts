@@ -10,6 +10,7 @@ import {
 } from '../../github/repositories/repository-identity-key'
 import type { Project, ProjectHostSetup, ProjectProviderIdentity } from '../project-types'
 import type { Repo } from '../../repository/repo-types'
+import { resolveNormalizedProjectGitRemoteIdentity } from './project-git-canonical-key'
 
 /** Own fresh mutable project drafts: using persisted/caller rows leaks mergeProjectRepo writes. Mirror sourceRepoIds in a set
  * to avoid membership rescans. */
@@ -74,12 +75,7 @@ export function getGitRemoteProviderIdentity(
 function getProjectGitRemoteIdentity(
   repo: Pick<Repo, 'gitRemoteIdentity'>
 ): NonNullable<Repo['gitRemoteIdentity']> | null {
-  const identity = repo.gitRemoteIdentity
-  const canonicalKey =
-    typeof identity?.canonicalKey === 'string' ? identity.canonicalKey.trim() : ''
-  const remoteName = typeof identity?.remoteName === 'string' ? identity.remoteName.trim() : ''
-  const remoteUrl = typeof identity?.remoteUrl === 'string' ? identity.remoteUrl.trim() : ''
-  return canonicalKey && remoteName && remoteUrl ? { canonicalKey, remoteName, remoteUrl } : null
+  return resolveNormalizedProjectGitRemoteIdentity(repo)
 }
 
 /** Limit gh setup prompts to GitHub-backed projects proven by remote, explicit upstream or generated GitHub avatar. */

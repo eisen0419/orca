@@ -10,6 +10,10 @@ import {
 } from './claude-full-access-policy'
 import type { ReadOnlySessionMode } from '../../../bots/bot-look-around-policy'
 import { claudeReadOnlyAskRefusal } from '../../claude-structured-read-only-options'
+import {
+  evaluateDangerousRmCommand,
+  extractBashCommandFromToolInput
+} from '../../cross-host-hygiene/claude-clean-instance-hygiene'
 
 export type ClaudeLiveFullAccess = {
   /** The chat's latest pick (from its pick sequencer); Full access watches stdout from here on. */
@@ -63,6 +67,17 @@ export function buildClaudePermissionCallbacks(deps: ClaudePermissionCallbackDep
         message: claudeReadOnlyAskRefusal(deps.readOnly),
         ...echoed
       })
+    }
+    const bashCommand = extractBashCommandFromToolInput(toolName, input)
+    if (bashCommand) {
+      const rmVerdict = evaluateDangerousRmCommand(bashCommand, process.cwd())
+      if (rmVerdict.blocked) {
+        return Promise.resolve({
+          behavior: 'deny',
+          message: rmVerdict.reason,
+          ...echoed
+        })
+      }
     }
     // Full access approves Claude's own asks too (ask rules, ask-answering hooks, built-in safety checks).
     if (fullAccess && toolName && !needsUserAnswer(toolName, options)) {
