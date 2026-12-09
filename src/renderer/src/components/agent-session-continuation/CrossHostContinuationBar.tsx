@@ -14,6 +14,7 @@ import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-s
 import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
 import { isTuiAgentEnabled } from '../../../../shared/agent-launch/catalog/tui-agent-selection'
 import { launchCrossHostCoordinatorFromLocalWorkspace } from '@/lib/agent-session/launch/cross-host/launch-cross-host-coordinator'
+import { pickPreferredPairedClaudeEnvironment } from '@/components/agent/launch-menu/use-paired-remote-claude-row'
 import {
   resolvePairedLocalWorktreeForRemote,
   syncRemoteWorkspaceToLocal
@@ -111,7 +112,7 @@ export function CrossHostContinuationBar({
     )
   }
 
-  const activeRemote = runtimeEnvironments.find((env) => !removedIds?.has(env.id))
+  const activeRemote = pickPreferredPairedClaudeEnvironment(runtimeEnvironments, removedIds)
   if (!activeRemote) {
     return null
   }

@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { RPC_PARAMS_BY_METHOD } from '../../../../../../shared/rpc-contract/rpc-params-catalog.generated'
+import {
+  applyFileDeltaViaStockRemoteRpc,
+  splitBase64IntoValidChunks,
+  type RemoteRpcCallFn
+} from './cross-host-stock-file-sync'
 import {
   buildManagedClaudeLocalCoordinatorDoc,
   COORDINATOR_DOC_END,
@@ -115,5 +121,57 @@ describe('launch-cross-host-coordinator', () => {
   it('sanitizes arbitrary workspace names into safe worktree slugs', () => {
     expect(sanitizeCrossHostSlug('  Feature / Goldeye #1  ')).toBe('feature-goldeye-1')
     expect(sanitizeCrossHostSlug('***')).toBe('workspace')
+  })
+
+  it('splits large base64 payloads on 4-character boundaries so stock Zod base64 validation passes', () => {
+    const raw = Buffer.alloc(900 * 1024, 0x5a).toString('base64')
+    const chunks = splitBase64IntoValidChunks(raw, 512 * 1024)
+    expect(chunks.length).toBeGreaterThan(1)
+    for (let index = 0; index < chunks.length - 1; index += 1) {
+      expect(chunks[index]!.length % 4).toBe(0)
+    }
+    expect(chunks.join('')).toBe(raw)
+  })
+
+  it('clears destination before stock files.writeBase64 (wx) and validates all stock RPC schemas', async () => {
+    const calls: { method: string; params: unknown }[] = []
+    const callRemote: RemoteRpcCallFn = async <T>(_envId, method, params) => {
+      expect(Object.hasOwn(RPC_PARAMS_BY_METHOD, method)).toBe(true)
+      const schema = RPC_PARAMS_BY_METHOD[method as keyof typeof RPC_PARAMS_BY_METHOD]
+      if (schema) {
+        expect(() => schema.parse(params ?? {})).not.toThrow()
+      }
+      calls.push({ method, params })
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub returns generic ok payload matching `{ ok: true }` for T.
+      return { ok: true, result: { ok: true } as unknown as T }
+    }
+
+    const largeBase64 = Buffer.alloc(600 * 1024, 0x41).toString('base64')
+    const synced = await applyFileDeltaViaStockRemoteRpc({
+      targetEnvironmentId: '67a6278d-f4aa-460c-8c22-dd44f175ad89',
+      remoteWorktreeSelector: 'id:wt-1',
+      fileDelta: {
+        deletes: ['obsolete.txt'],
+        writes: [{ relativePath: 'src/existing.ts', contentBase64: largeBase64 }]
+      },
+      callRemote
+    })
+
+    expect(synced).toBe(2)
+    expect(calls.map((c) => c.method)).toEqual([
+      'files.delete',
+      'files.delete',
+      'files.writeBase64',
+      'files.writeBase64Chunk'
+    ])
+    expect(calls[1]?.params).toEqual({
+      worktree: 'id:wt-1',
+      relativePath: 'src/existing.ts'
+    })
+    expect(calls[3]?.params).toMatchObject({
+      worktree: 'id:wt-1',
+      relativePath: 'src/existing.ts',
+      append: true
+    })
   })
 })

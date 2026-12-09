@@ -16,6 +16,7 @@ import { useTerminalAttentionDeprecationNotice } from '../components/terminal-pa
 import { useLocalStructuredSessionTabsSync } from '../runtime/local-structured-session-tabs-sync/use-local-structured-session-tabs-sync'
 import { useTeammateViewLifetime } from '../runtime/teammate-view/teammate-view-lifetime'
 import { useHostStructuredAgentsSync } from '../runtime/native-chat/agent-catalogs/host-structured-agents-sync'
+import { usePairedRemoteClaudePrewarm } from '../components/agent/launch-menu/use-paired-remote-claude-row'
 import { useLegacyChatRenameMigration } from '../runtime/native-chat/naming/legacy-chat-rename-migration'
 import { useHostModelCatalogSnapshotsSync } from '../runtime/native-chat/model-catalogs/host-model-catalog-snapshots-sync'
 import { useRemoteRuntimeRecoveryTriggers } from '../runtime/hosts/connections/use-remote-runtime-recovery-triggers'
@@ -44,6 +45,7 @@ export function useAppShellServices(): void {
   useTeammateViewLifetime()
   useBotHomeTabPlacement()
   useHostStructuredAgentsSync()
+  usePairedRemoteClaudePrewarm()
   useLegacyChatRenameMigration()
   useHostModelCatalogSnapshotsSync()
   useIpcEvents()

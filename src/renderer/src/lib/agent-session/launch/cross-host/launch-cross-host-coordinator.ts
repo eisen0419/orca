@@ -28,6 +28,10 @@ import {
   type RemoteRepoCandidate,
   type RemoteWorktreeCandidate
 } from './cross-host-coordinator-matching'
+import {
+  applyFileDeltaViaStockRemoteRpc,
+  type CrossHostRemoteRpcMethod
+} from './cross-host-stock-file-sync'
 
 export {
   buildManagedClaudeLocalCoordinatorDoc,
@@ -41,7 +45,7 @@ export {
 
 export async function callRemoteRuntime<T>(
   environmentId: string,
-  method: string,
+  method: CrossHostRemoteRpcMethod,
   params?: unknown,
   timeoutMs = 30_000
 ): Promise<{ ok: true; result: T } | { ok: false; code?: string; message: string }> {
@@ -97,7 +101,8 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
 
     const repoListRes = await callRemoteRuntime<{ repos?: RemoteRepoCandidate[] }>(
       args.targetEnvironmentId,
-      'repo.list'
+      'repo.list',
+      {}
     )
     if (!repoListRes.ok) {
       throw new Error(repoListRes.message)
@@ -111,7 +116,7 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       toast.loading(`Cloning ${repoDisplayName} on ${args.targetEnvironmentName}…`, { id: toastId })
       const parentRes = await callRemoteRuntime<{ parentPath: string }>(
         args.targetEnvironmentId,
-        'repo.defaultCreateProjectParent'
+        'repo.defaultCreateParent'
       )
       if (!parentRes.ok || !parentRes.result.parentPath) {
         throw new Error(parentRes.ok ? 'Remote project parent unavailable' : parentRes.message)
@@ -196,24 +201,12 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       if (bundleApply.ok) {
         syncedCount = bundleApply.result.appliedWrites + bundleApply.result.appliedDeletes
       } else if (bundleApply.code === 'method_not_found') {
-        for (const deletedPath of snapshot.fileDelta.deletes) {
-          await callRemoteRuntime(args.targetEnvironmentId, 'files.delete', {
-            worktree: remoteWorktreeSelector,
-            relativePath: deletedPath
-          })
-          syncedCount += 1
-        }
-        for (const writeEntry of snapshot.fileDelta.writes) {
-          const writeRes = await callRemoteRuntime(args.targetEnvironmentId, 'files.writeBase64', {
-            worktree: remoteWorktreeSelector,
-            relativePath: writeEntry.relativePath,
-            contentBase64: writeEntry.contentBase64
-          })
-          if (!writeRes.ok) {
-            throw new Error(writeRes.message)
-          }
-          syncedCount += 1
-        }
+        syncedCount = await applyFileDeltaViaStockRemoteRpc({
+          targetEnvironmentId: args.targetEnvironmentId,
+          remoteWorktreeSelector,
+          fileDelta: snapshot.fileDelta,
+          callRemote: callRemoteRuntime
+        })
       } else {
         throw new Error(bundleApply.message)
       }

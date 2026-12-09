@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore, useStore } from 'zustand'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/execution-host'
+import { RPC_PARAMS_BY_METHOD } from '../../../../../shared/rpc-contract/rpc-params-catalog.generated'
 import type { AgentPickerEntry } from '../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { NewTabAgentMenuRow } from '../../../../../shared/agent-launch/picker/agent-launch-picker-rows'
 
@@ -21,14 +22,22 @@ const mockEnvironmentsState = {
 const testAppStore = createStore(() => mockEnvironmentsState)
 const mockReadModelMenuCatalog = vi.fn()
 const mockReadCliCatalog = vi.fn()
+const mockSubscribeStatusChanges = vi.fn(() => () => {})
+
+vi.mock('@/store/index', () => ({
+  useAppStore: <T,>(selector: (state: typeof mockEnvironmentsState) => T) =>
+    useStore(testAppStore, selector)
+}))
+
+vi.mock('@/store/slices/runtime-status/views/runtime-status-subscriptions', () => ({
+  runtimeStatusSubscriptionsFor: () => ({
+    subscribeStatusChanges: mockSubscribeStatusChanges
+  })
+}))
 
 vi.mock('@/store/retained-views/app-state-view', () => ({
   useAppStateValue: <T,>(selector: (state: typeof mockEnvironmentsState) => T) =>
     useStore(testAppStore, selector)
-}))
-
-vi.mock('@/runtime/native-chat/agent-catalogs/host-structured-agents', () => ({
-  readHostStructuredAgentsForRuntime: () => undefined
 }))
 
 vi.mock('@/runtime/native-chat/model-catalogs/model-menu-catalog-read', () => ({
@@ -42,7 +51,10 @@ vi.mock('../agent-launch-picker-cli-model-catalog', () => ({
 
 import {
   decorateCrossHostPickerEntry,
+  pickPreferredPairedClaudeEnvironment,
+  resetPairedRemoteClaudeProbeCacheForTests,
   resolveCrossHostRowEnvironmentName,
+  usePairedRemoteClaudePrewarm,
   useRowsWithPairedRemoteClaude
 } from './use-paired-remote-claude-row'
 import { agentPickerModelCatalogReads } from '../agent-launch-picker-host-reads'
@@ -51,9 +63,11 @@ describe('use-paired-remote-claude-row & cross-host catalog routing', () => {
   const runtimeCall = vi.fn()
 
   beforeEach(() => {
+    resetPairedRemoteClaudeProbeCacheForTests()
     runtimeCall.mockReset()
     mockReadModelMenuCatalog.mockReset()
     mockReadCliCatalog.mockReset()
+    mockSubscribeStatusChanges.mockClear()
     Object.defineProperty(window, 'api', {
       configurable: true,
       writable: true,
@@ -65,11 +79,15 @@ describe('use-paired-remote-claude-row & cross-host catalog routing', () => {
     })
   })
 
-  it('prepends paired remote Claude row above local Codex when local Claude is absent', async () => {
+  it('calls real preflight.installedAgents RPC with string[] reply and prepends remote Claude row', async () => {
     runtimeCall.mockResolvedValue({
       ok: true,
       result: {
-        agents: [{ id: 'claude' }, { id: 'codex' }]
+        agents: ['claude', 'codex'],
+        settings: {
+          disabledTuiAgents: [],
+          defaultTuiAgent: 'claude'
+        }
       }
     })
 
@@ -88,6 +106,77 @@ describe('use-paired-remote-claude-row & cross-host catalog routing', () => {
       })
     })
     expect(result.current.map((row) => row.agent)).toEqual(['claude', 'codex', 'antigravity'])
+
+    const callArg = runtimeCall.mock.calls[0]?.[0] as {
+      selector: string
+      method: string
+      params?: unknown
+      wake?: boolean
+    }
+    expect(callArg.method).toBe('preflight.installedAgents')
+    expect(callArg.wake).toBe(true)
+    expect(Object.hasOwn(RPC_PARAMS_BY_METHOD, callArg.method)).toBe(true)
+    const schema = RPC_PARAMS_BY_METHOD['preflight.installedAgents']
+    expect(() => schema.parse(callArg.params ?? {})).not.toThrow()
+  })
+
+  it('omits remote Claude row when claude is disabled in remote host settings', async () => {
+    runtimeCall.mockResolvedValue({
+      ok: true,
+      result: {
+        agents: ['claude', 'codex'],
+        settings: {
+          disabledTuiAgents: ['claude']
+        }
+      }
+    })
+
+    const baseRows: NewTabAgentMenuRow[] = [
+      { kind: 'terminal', agent: 'codex', executionHostId: LOCAL_EXECUTION_HOST_ID }
+    ]
+
+    const { result } = renderHook(() => useRowsWithPairedRemoteClaude(baseRows, true))
+    await waitFor(() => {
+      expect(runtimeCall).toHaveBeenCalledTimes(1)
+    })
+    expect(result.current.map((row) => row.agent)).toEqual(['codex'])
+  })
+
+  it('prewarms at app startup so opening the + menu renders Claude · us-macmini on frame 1', async () => {
+    runtimeCall.mockResolvedValue({
+      ok: true,
+      result: {
+        agents: ['claude', 'codex'],
+        settings: { disabledTuiAgents: [] }
+      }
+    })
+
+    renderHook(() => usePairedRemoteClaudePrewarm())
+    await waitFor(() => {
+      expect(runtimeCall).toHaveBeenCalledTimes(1)
+    })
+
+    const baseRows: NewTabAgentMenuRow[] = [
+      { kind: 'terminal', agent: 'codex', executionHostId: LOCAL_EXECUTION_HOST_ID }
+    ]
+    const { result } = renderHook(() => useRowsWithPairedRemoteClaude(baseRows, true))
+    expect(result.current[0]).toEqual({
+      kind: 'chat',
+      agent: 'claude',
+      executionHostId: 'runtime:67a6278d-f4aa-460c-8c22-dd44f175ad89'
+    })
+    expect(runtimeCall).toHaveBeenCalledTimes(1)
+  })
+
+  it('ranks dedicated macmini / alwaysOn environments ahead of generic paired hosts', () => {
+    const picked = pickPreferredPairedClaudeEnvironment(
+      [
+        { id: 'env-1', name: 'build-box' },
+        { id: 'env-2', name: 'us-macmini' }
+      ],
+      new Set()
+    )
+    expect(picked?.id).toBe('env-2')
   })
 
   it('decorates cross-host picker entry as Claude · us-macmini with chat surface and search aliases', () => {
