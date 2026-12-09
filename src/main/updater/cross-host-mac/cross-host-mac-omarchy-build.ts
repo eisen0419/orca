@@ -98,7 +98,7 @@ function buildRemoteSynthesisScript({
     'fi',
     'echo "PROGRESS:60"',
     'pnpm install --frozen-lockfile',
-    'if [ -d mobile ]; then pnpm --dir mobile install --frozen-lockfile; fi',
+    'if [ -d mobile ]; then pnpm --dir mobile install --frozen-lockfile && pnpm --dir mobile run postinstall; fi',
     'echo "PROGRESS:68"',
     'export ORCA_BUILD_COMMIT="$TARGET_COMMIT"',
     'pnpm run build:packages',
