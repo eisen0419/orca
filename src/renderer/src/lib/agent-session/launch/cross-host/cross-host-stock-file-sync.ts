@@ -1,6 +1,11 @@
+import { LOCAL_EXECUTION_HOST_ID } from '../../../../../../shared/execution-host/execution-host'
 import type { CrossHostGitFileDelta } from '../../../../../../shared/rpc-contract/cross-host/cross-host-git-bundle-params'
 import type { RpcMethodName } from '../../../../../../shared/rpc-contract/rpc-params-catalog.generated'
-import { sanitizeCrossHostSlug, type RemoteRepoCandidate } from './cross-host-coordinator-matching'
+import {
+  buildManagedClaudeLocalCoordinatorDoc,
+  sanitizeCrossHostSlug,
+  type RemoteRepoCandidate
+} from './cross-host-coordinator-matching'
 
 export type CrossHostRemoteRpcMethod =
   | RpcMethodName
@@ -71,10 +76,14 @@ export async function applyFileDeltaViaStockRemoteRpc(args: {
   let syncedCount = 0
 
   for (const deletedPath of fileDelta.deletes) {
-    await callRemote(targetEnvironmentId, 'files.delete', {
+    const deleteRes = await callRemote(targetEnvironmentId, 'files.delete', {
       worktree: remoteWorktreeSelector,
-      relativePath: deletedPath
+      relativePath: deletedPath,
+      expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
     })
+    if (!deleteRes.ok) {
+      throw new Error(deleteRes.message)
+    }
     syncedCount += 1
   }
 
@@ -82,7 +91,8 @@ export async function applyFileDeltaViaStockRemoteRpc(args: {
     // Stock `files.delete` runs `rm(..., { force: true })`, preventing `EEXIST` on `files.writeBase64` (`wx`).
     const preDeleteRes = await callRemote(targetEnvironmentId, 'files.delete', {
       worktree: remoteWorktreeSelector,
-      relativePath: writeEntry.relativePath
+      relativePath: writeEntry.relativePath,
+      expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
     })
     if (!preDeleteRes.ok) {
       throw new Error(preDeleteRes.message)
@@ -92,7 +102,8 @@ export async function applyFileDeltaViaStockRemoteRpc(args: {
     const firstRes = await callRemote(targetEnvironmentId, 'files.writeBase64', {
       worktree: remoteWorktreeSelector,
       relativePath: writeEntry.relativePath,
-      contentBase64: chunks[0] ?? ''
+      contentBase64: chunks[0] ?? '',
+      expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
     })
     if (!firstRes.ok) {
       throw new Error(firstRes.message)
@@ -103,7 +114,8 @@ export async function applyFileDeltaViaStockRemoteRpc(args: {
         worktree: remoteWorktreeSelector,
         relativePath: writeEntry.relativePath,
         contentBase64: chunks[index],
-        append: true
+        append: true,
+        expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
       })
       if (!appendRes.ok) {
         throw new Error(appendRes.message)
@@ -114,6 +126,32 @@ export async function applyFileDeltaViaStockRemoteRpc(args: {
   }
 
   return syncedCount
+}
+
+export async function syncManagedClaudeLocalCoordinatorDoc(args: {
+  targetEnvironmentId: string
+  remoteWorktreeSelector: string
+  context: Parameters<typeof buildManagedClaudeLocalCoordinatorDoc>[1]
+  callRemote: RemoteRpcCallFn
+}): Promise<void> {
+  const existingClaudeLocal = await args.callRemote<{ content?: string }>(
+    args.targetEnvironmentId,
+    'files.read',
+    { worktree: args.remoteWorktreeSelector, relativePath: 'CLAUDE.local.md' }
+  )
+  const updatedDoc = buildManagedClaudeLocalCoordinatorDoc(
+    existingClaudeLocal.ok ? existingClaudeLocal.result?.content : null,
+    args.context
+  )
+  const writeRes = await args.callRemote(args.targetEnvironmentId, 'files.write', {
+    worktree: args.remoteWorktreeSelector,
+    relativePath: 'CLAUDE.local.md',
+    content: updatedDoc,
+    expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
+  })
+  if (!writeRes.ok) {
+    throw new Error(writeRes.message)
+  }
 }
 
 export async function provisionScratchRemoteRepository(args: {

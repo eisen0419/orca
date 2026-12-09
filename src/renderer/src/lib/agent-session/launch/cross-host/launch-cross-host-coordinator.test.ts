@@ -3,6 +3,7 @@ import { RPC_PARAMS_BY_METHOD } from '../../../../../../shared/rpc-contract/rpc-
 import {
   applyFileDeltaViaStockRemoteRpc,
   splitBase64IntoValidChunks,
+  syncManagedClaudeLocalCoordinatorDoc,
   type RemoteRpcCallFn
 } from './cross-host-stock-file-sync'
 import {
@@ -165,14 +166,65 @@ describe('launch-cross-host-coordinator', () => {
       'files.writeBase64',
       'files.writeBase64Chunk'
     ])
+    expect(calls[0]?.params).toEqual({
+      worktree: 'id:wt-1',
+      relativePath: 'obsolete.txt',
+      expectedExecutionHostId: 'local'
+    })
     expect(calls[1]?.params).toEqual({
       worktree: 'id:wt-1',
-      relativePath: 'src/existing.ts'
+      relativePath: 'src/existing.ts',
+      expectedExecutionHostId: 'local'
+    })
+    expect(calls[2]?.params).toMatchObject({
+      worktree: 'id:wt-1',
+      relativePath: 'src/existing.ts',
+      expectedExecutionHostId: 'local'
     })
     expect(calls[3]?.params).toMatchObject({
       worktree: 'id:wt-1',
       relativePath: 'src/existing.ts',
-      append: true
+      append: true,
+      expectedExecutionHostId: 'local'
+    })
+  })
+
+  it('includes expectedExecutionHostId=local when writing CLAUDE.local.md to stock remote runtime', async () => {
+    const calls: { method: string; params: unknown }[] = []
+    const callRemote: RemoteRpcCallFn = async <T>(_envId, method, params) => {
+      expect(Object.hasOwn(RPC_PARAMS_BY_METHOD, method)).toBe(true)
+      const schema = RPC_PARAMS_BY_METHOD[method as keyof typeof RPC_PARAMS_BY_METHOD]
+      if (schema) {
+        expect(() => schema.parse(params ?? {})).not.toThrow()
+      }
+      calls.push({ method, params })
+      if (method === 'files.read') {
+        return { ok: false, message: 'ENOENT' }
+      }
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test stub returns generic ok payload matching FileWriteResult for T.
+      return { ok: true, result: { status: 'ok' } as unknown as T }
+    }
+
+    await syncManagedClaudeLocalCoordinatorDoc({
+      targetEnvironmentId: '67a6278d-f4aa-460c-8c22-dd44f175ad89',
+      remoteWorktreeSelector: 'id:wt-1',
+      context: {
+        remoteServerName: 'us-macmini',
+        localMachineName: 'MacBookPro',
+        localRuntimeId: 'rt-local',
+        localRepoId: 'repo-1',
+        localRepoName: 'e2e-dirty-probe',
+        localWorktreePath: '/local/e2e-dirty-probe',
+        localBranch: 'main'
+      },
+      callRemote
+    })
+
+    expect(calls.map((c) => c.method)).toEqual(['files.read', 'files.write'])
+    expect(calls[1]?.params).toMatchObject({
+      worktree: 'id:wt-1',
+      relativePath: 'CLAUDE.local.md',
+      expectedExecutionHostId: 'local'
     })
   })
 

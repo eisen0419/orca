@@ -31,7 +31,8 @@ import {
 import {
   applyFileDeltaViaStockRemoteRpc,
   callRemoteRuntime,
-  provisionScratchRemoteRepository
+  provisionScratchRemoteRepository,
+  syncManagedClaudeLocalCoordinatorDoc
 } from './cross-host-stock-file-sync'
 
 export {
@@ -43,7 +44,8 @@ export {
   matchRemoteRepository,
   matchRemoteWorktree,
   provisionScratchRemoteRepository,
-  sanitizeCrossHostSlug
+  sanitizeCrossHostSlug,
+  syncManagedClaudeLocalCoordinatorDoc
 }
 
 export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
@@ -202,14 +204,10 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
     }
 
     const localStatus = await window.api.runtime.getStatus().catch(() => null)
-    const existingClaudeLocal = await callRemoteRuntime<{ content?: string }>(
-      args.targetEnvironmentId,
-      'files.read',
-      { worktree: remoteWorktreeSelector, relativePath: 'CLAUDE.local.md' }
-    )
-    const updatedDoc = buildManagedClaudeLocalCoordinatorDoc(
-      existingClaudeLocal.ok ? existingClaudeLocal.result?.content : null,
-      {
+    await syncManagedClaudeLocalCoordinatorDoc({
+      targetEnvironmentId: args.targetEnvironmentId,
+      remoteWorktreeSelector,
+      context: {
         remoteServerName: args.targetEnvironmentName,
         localMachineName: localStatus?.machineName || 'local desktop',
         localRuntimeId: localStatus?.runtimeId ?? null,
@@ -217,12 +215,8 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
         localRepoName: repoDisplayName,
         localWorktreePath: snapshot.worktreePath,
         localBranch: snapshot.branch
-      }
-    )
-    await callRemoteRuntime(args.targetEnvironmentId, 'files.write', {
-      worktree: remoteWorktreeSelector,
-      relativePath: 'CLAUDE.local.md',
-      content: updatedDoc
+      },
+      callRemote: callRemoteRuntime
     })
 
     await useAppStore
@@ -231,7 +225,10 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       .catch(() => undefined)
     await useAppStore
       .getState()
-      .fetchWorktrees(remoteRepo.id, { executionHostId: args.remoteExecutionHostId })
+      .fetchWorktrees(remoteRepo.id, {
+        executionHostId: args.remoteExecutionHostId,
+        forceFresh: true
+      })
       .catch(() => undefined)
 
     activateAndRevealWorktreeWithOutcome(remoteWorktree.id, {
@@ -246,6 +243,7 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       agent: args.row.agent,
       requestedSurface: 'chat',
       selectedExecutionHostId: args.remoteExecutionHostId,
+      workspaceExecutionHostId: args.remoteExecutionHostId,
       ...(args.draft
         ? agentPickerFreshLaunchInputs(
             args.draft,
@@ -258,13 +256,12 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       ...(args.promptDelivery !== undefined ? { promptDelivery: args.promptDelivery } : {}),
       ...(args.launchSource !== undefined ? { launchSource: args.launchSource } : {})
     })
+    if (launchResult && 'refused' in launchResult) {
+      throw new Error(launchResult.recovery ?? 'Remote host refused Claude session launch')
+    }
 
-    if (
-      launchResult &&
-      !('refused' in launchResult) &&
-      launchResult.surface.kind === 'local-chat'
-    ) {
-      const tabId = launchResult.surface.tabId
+    if (launchResult?.surface.kind === 'local-chat') {
+      const { tabId } = launchResult.surface
       if (args.onFocusChat) {
         args.onFocusChat(tabId)
       } else {
@@ -272,17 +269,14 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       }
     }
 
-    const skippedOversizedCount = snapshot.skippedOversized?.length ?? 0
-    if (syncedCount > 0 || skippedOversizedCount > 0) {
-      const parts: string[] = []
-      if (syncedCount > 0) {
-        parts.push(`${syncedCount} ${syncedCount === 1 ? 'file' : 'files'} synced`)
-      }
-      if (skippedOversizedCount > 0) {
-        parts.push(
-          `${skippedOversizedCount} large/build ${skippedOversizedCount === 1 ? 'item' : 'items'} skipped`
-        )
-      }
+    const skippedCount = snapshot.skippedOversized?.length ?? 0
+    const parts = [
+      ...(syncedCount > 0 ? [`${syncedCount} ${syncedCount === 1 ? 'file' : 'files'} synced`] : []),
+      ...(skippedCount > 0
+        ? [`${skippedCount} large/build ${skippedCount === 1 ? 'item' : 'items'} skipped`]
+        : [])
+    ]
+    if (parts.length > 0) {
       toast.success(`Opened Claude on ${args.targetEnvironmentName} (${parts.join(', ')})`, {
         id: toastId
       })
