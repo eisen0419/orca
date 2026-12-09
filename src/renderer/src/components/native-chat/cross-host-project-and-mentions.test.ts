@@ -11,7 +11,18 @@ import { getProjectIdentityKey } from '../../../../shared/project/host-setup/pro
 import { overlayRuntimeEnvironmentSidecar } from '../../../../shared/remote-runtime/host-store/runtime-environment-sidecar'
 import { isRuntimeHostKnownUnreachable } from '@/runtime/hosts/connections/runtime-host-connection-state'
 import { serializeNativeChatAgentReferences } from './composer/pickers/native-chat-agent-reference-send'
-import { buildCrossHostComposerAgentMentions } from './cross-host-composer-mentions'
+import {
+  buildCrossHostComposerAgentMentions,
+  decodeCrossHostPickValue,
+  encodeCrossHostPickValue
+} from './cross-host-composer-mentions'
+import {
+  buildCrossHostDelegateModelReference,
+  getCrossHostModelPickerPreferences,
+  resetCrossHostModelPickerPreferencesForTests,
+  setCrossHostModelEffort,
+  toggleCrossHostModelFavorite
+} from './cross-host-model-picker-preferences'
 
 describe('cross-host Logical Shared Projects, @ mentions, worker_done coalescing, and alwaysOn flag', () => {
   it('merges local and paired-remote clones of the same Git repo into one Logical Shared Project identity', () => {
@@ -110,9 +121,9 @@ describe('cross-host Logical Shared Projects, @ mentions, worker_done coalescing
     // Must never emit ambiguous `spawn:*@local` or `spawn:*@us-macmini` inside the remote Claude tab
     expect(entries.some((e) => e.reference.address.startsWith('spawn:'))).toBe(false)
     expect(entries.map((e) => e.mention.name)).toEqual([
-      'Codex · GPT-6.2-Astra',
-      'Codex · GPT-6.2-Sol',
-      'Antigravity · Gemini 4 Carbon (High)'
+      'Codex · GPT-6.2-Astra (High)',
+      'Codex · GPT-6.2-Sol (Low)',
+      'Antigravity · Gemini 4 Carbon (Low)'
     ])
 
     const codexRef = entries[0]!.reference
@@ -139,6 +150,58 @@ describe('cross-host Logical Shared Projects, @ mentions, worker_done coalescing
     expect(serialized).toContain('--model "gpt-6.2-astra"')
     expect(serialized).toContain('--effort "high"')
     expect(serialized).toContain('Do NOT run `orca orchestration worker-start --environment local`')
+  })
+
+  it('persists model picker favorites and per-model reasoning efforts and encodes dynamic @ picks', () => {
+    resetCrossHostModelPickerPreferencesForTests()
+    const added = toggleCrossHostModelFavorite('codex', 'gpt-6.2-astra')
+    expect(added).toBe(true)
+    expect(getCrossHostModelPickerPreferences().favorites).toContain('codex:gpt-6.2-astra')
+
+    setCrossHostModelEffort('codex', 'gpt-6.2-astra', 'ultra')
+    const built = buildCrossHostDelegateModelReference({
+      agentGroup: { agent: 'codex', label: 'Codex' },
+      model: {
+        id: 'gpt-6.2-astra',
+        label: 'GPT-6.2-Astra',
+        defaultEffort: 'low',
+        efforts: [
+          { id: 'low', label: 'Low' },
+          { id: 'high', label: 'High' },
+          { id: 'ultra', label: 'Ultra' }
+        ]
+      }
+    })
+    expect(built.effortChoice.id).toBe('ultra')
+    expect(built.reference.label).toBe('Codex · GPT-6.2-Astra (Ultra)')
+    expect(built.reference.address).toBe('delegate:codex/gpt-6.2-astra#ultra@client')
+
+    const encoded = encodeCrossHostPickValue(built.reference)
+    expect(decodeCrossHostPickValue(encoded)).toEqual(built.reference)
+
+    // Pi provider/id with embedded slash parses cleanly through CLIENT_DELEGATE_ADDRESS_RE
+    const piBuilt = buildCrossHostDelegateModelReference({
+      agentGroup: { agent: 'pi', label: 'Pi' },
+      model: {
+        id: 'colab-ripple//content/ripple-nvfp4',
+        label: 'Colab｜Ripple NVFP4',
+        subProvider: 'colab-ripple',
+        defaultEffort: 'high',
+        efforts: [
+          { id: 'low', label: 'Low' },
+          { id: 'high', label: 'High' }
+        ]
+      }
+    })
+    expect(parseCrossHostClientDelegateAddress(piBuilt.reference.address)).toEqual({
+      agent: 'pi',
+      model: 'colab-ripple//content/ripple-nvfp4',
+      effort: 'high'
+    })
+
+    const removed = toggleCrossHostModelFavorite('codex', 'gpt-6.2-astra')
+    expect(removed).toBe(false)
+    resetCrossHostModelPickerPreferencesForTests()
   })
 
   it('overlays alwaysOn from downgrade-safe sidecar and expires transient unreachable snapshots after 5 s', () => {

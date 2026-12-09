@@ -9,7 +9,10 @@ import {
   printableAgentLabel,
   type OrchestrationAgentReference
 } from '../../../../../../shared/orchestration/mailbox/orchestration-agent-reference'
-import { ensureCrossHostDelegateBridgeForSend } from '@/lib/agent-session/launch/cross-host/cross-host-delegate-provision'
+import {
+  ensureCrossHostDelegateBridgeForSend,
+  ensureLocalDelegateBridgeForSend
+} from '@/lib/agent-session/launch/cross-host/cross-host-delegate-provision'
 import {
   projectNativeChatPastedText,
   projectNativeChatPastedTextParts
@@ -158,16 +161,14 @@ export async function prepareAndSerializeNativeChatAgentReferences(
   layout: 'message' | 'goal' = 'message',
   transport?: { runtimeEnvironmentId?: string | null; worktreeId?: string; sessionId?: string }
 ): Promise<string> {
-  if (
-    transport?.runtimeEnvironmentId &&
-    transport.worktreeId &&
-    hasCrossHostClientDelegateReferences(text)
-  ) {
-    await ensureCrossHostDelegateBridgeForSend({
-      targetEnvironmentId: transport.runtimeEnvironmentId,
-      remoteWorktreeId: transport.worktreeId,
-      sessionId: transport.sessionId
-    })
+  if (transport?.worktreeId && hasCrossHostClientDelegateReferences(text)) {
+    await (transport.runtimeEnvironmentId
+      ? ensureCrossHostDelegateBridgeForSend({
+          targetEnvironmentId: transport.runtimeEnvironmentId,
+          remoteWorktreeId: transport.worktreeId,
+          sessionId: transport.sessionId
+        })
+      : ensureLocalDelegateBridgeForSend(transport.worktreeId))
   }
   return serializeNativeChatAgentReferences(
     text,

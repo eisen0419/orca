@@ -13,12 +13,21 @@ export type CrossHostDelegateAgentId = (typeof CROSS_HOST_DELEGATE_AGENT_IDS)[nu
 
 export const CrossHostDelegateAgentIdSchema = z.enum(CROSS_HOST_DELEGATE_AGENT_IDS)
 
+export type CrossHostDelegateEffortChoice = {
+  id: string
+  label: string
+  modelIdOverride?: string
+}
+
 export type CrossHostDelegateCatalogModel = {
   id: string
   label: string
+  shortLabel?: string
+  subProvider?: string
   description?: string
   isDefault?: boolean
   defaultEffort?: string
+  efforts?: CrossHostDelegateEffortChoice[]
 }
 
 export type CrossHostDelegateCatalogAgent = {

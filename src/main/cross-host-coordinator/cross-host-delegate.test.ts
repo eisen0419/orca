@@ -6,9 +6,11 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildRemoteDelegateLocalScriptSource } from '../../renderer/src/lib/agent-session/launch/cross-host/cross-host-delegate-remote-script'
 import {
+  discoverCrossHostClientAgents,
   isForbiddenClaudeProxyModel,
   parseAntigravityModelsOutput,
   parseCodexConfigDefaults,
+  parsePiModelsConfig,
   resetCrossHostDelegateCatalogCacheForTests
 } from './cross-host-delegate-catalog'
 import { buildDelegatedCliArgs, runLocalDelegatedAgentTask } from './cross-host-delegate-runner'
@@ -42,13 +44,117 @@ describe('cross-host T3-style one-step client delegation and reverse port self-h
     const agyRaw = [
       'Fetching available models...',
       'gemini-4-carbon-high\tGemini 4 Carbon (High)',
+      'gemini-4-neon-high\tGemini 4 Neon (High)',
       'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
       'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
       'claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)'
     ].join('\n')
     const parsedAgy = parseAntigravityModelsOutput(agyRaw)
-    expect(parsedAgy.map((m) => m.id)).toEqual(['gemini-4-carbon-high', 'gemini-4-neon-xhigh'])
+    expect(parsedAgy.map((m) => m.id)).toEqual(['gemini-4-carbon', 'gemini-4-neon'])
+    expect(parsedAgy.map((m) => m.label)).toEqual(['Gemini 4 Carbon', 'Gemini 4 Neon'])
     expect(parsedAgy[0]?.isDefault).toBe(true)
+    expect(parsedAgy[1]?.efforts?.map((e) => e.id)).toEqual(['low', 'medium', 'high', 'xhigh'])
+  })
+
+  it('discovers Pi models with provider/id slugs, thinking levels, and Claude proxy filtering', async () => {
+    const piModels = parsePiModelsConfig(
+      JSON.stringify({
+        providers: {
+          'lan-qwen': {
+            name: 'LAN Qwen',
+            models: [
+              {
+                id: 'qwen3.8-flash-next-iq3_s',
+                name: 'Qwen3.8 Flash Next IQ3_S (Local)',
+                reasoning: true
+              }
+            ]
+          },
+          'colab-ripple': {
+            name: 'Colab Ripple',
+            models: [
+              {
+                id: '/content/ripple-nvfp4',
+                name: 'Colab｜Ripple NVFP4 (ripple-g4)',
+                reasoning: true,
+                thinkingLevelMap: {
+                  low: 'low',
+                  medium: null,
+                  high: 'high',
+                  max: 'max'
+                }
+              }
+            ]
+          },
+          'anthropic-proxy': {
+            name: 'Claude Proxy',
+            models: [{ id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', reasoning: true }]
+          }
+        }
+      }),
+      JSON.stringify({
+        defaultProvider: 'lan-qwen',
+        defaultModel: 'qwen3.8-flash-next-iq3_s',
+        defaultThinkingLevel: 'high'
+      })
+    )
+
+    expect(piModels.map((m) => m.id)).toEqual([
+      'lan-qwen/qwen3.8-flash-next-iq3_s',
+      'colab-ripple//content/ripple-nvfp4'
+    ])
+    expect(piModels[0]?.subProvider).toBe('lan-qwen')
+    expect(piModels[0]?.isDefault).toBe(true)
+    expect(piModels[0]?.efforts?.map((e) => e.id)).toEqual(['low', 'medium', 'high'])
+    expect(piModels[1]?.efforts?.map((e) => e.id)).toEqual(['low', 'high', 'max'])
+
+    // Verify Codex models_cache.json supported_reasoning_levels (Low..Ultra) discovery
+    const dir = await mkdtemp(join(tmpdir(), 'orca-codex-levels-'))
+    tempDirs.push(dir)
+    const fakeHome = join(dir, 'home')
+    const binDir = join(fakeHome, '.local', 'bin')
+    const codexDir = join(fakeHome, '.codex')
+    await mkdir(binDir, { recursive: true })
+    await mkdir(codexDir, { recursive: true })
+    const codexBin = join(binDir, 'codex')
+    await writeFile(codexBin, '#!/bin/sh\nexit 0\n')
+    await chmod(codexBin, 0o755)
+    await writeFile(
+      join(codexDir, 'models_cache.json'),
+      JSON.stringify({
+        models: [
+          {
+            slug: 'gpt-6.2-astra',
+            display_name: 'GPT-6.2-Astra',
+            visibility: 'list',
+            default_reasoning_level: 'low',
+            supported_reasoning_levels: [
+              { effort: 'low' },
+              { effort: 'medium' },
+              { effort: 'high' },
+              { effort: 'xhigh' },
+              { effort: 'max' },
+              { effort: 'ultra' }
+            ]
+          }
+        ]
+      })
+    )
+    const discovered = await discoverCrossHostClientAgents({
+      home: fakeHome,
+      env: { PATH: binDir }
+    })
+    const codexAgent = discovered.find((a) => a.agent === 'codex')
+    expect(codexAgent?.models[0]?.id).toBe('gpt-6.2-astra')
+    expect(codexAgent?.models[0]?.defaultEffort).toBe('low')
+    expect(codexAgent?.models[0]?.efforts?.map((e) => e.label)).toEqual([
+      'Low',
+      'Medium',
+      'High',
+      'Extra High',
+      'Max',
+      'Ultra'
+    ])
   })
 
   it('parses top-level ~/.codex/config.toml defaults without leaking nested table keys', () => {

@@ -244,6 +244,36 @@ export async function provisionCrossHostDelegateBridge(args: {
   return prepared
 }
 
+export async function ensureLocalDelegateBridgeForSend(localWorktreeId: string): Promise<void> {
+  const callLocalAsRemote: RemoteRpcCallFn = async <T>(
+    _environmentId: string,
+    method: Parameters<RemoteRpcCallFn>[1],
+    params?: unknown
+  ) => {
+    const response = await window.api?.runtime?.call({
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: local runtime supports files.delete and files.writeBase64.
+      method: method as Parameters<typeof window.api.runtime.call>[0]['method'],
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: params match files.delete / files.writeBase64 contract.
+      params: params as never
+    })
+    if (!response?.ok) {
+      return {
+        ok: false as const,
+        code: response?.error?.code,
+        message: response?.error?.message ?? `Local RPC ${method} failed`
+      }
+    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: caller guards result fields.
+    return { ok: true as const, result: response.result as T }
+  }
+  await provisionCrossHostDelegateBridge({
+    targetEnvironmentId: LOCAL_EXECUTION_HOST_ID,
+    remoteWorktreeSelector: `id:${localWorktreeId}`,
+    localWorktreeId,
+    callRemote: callLocalAsRemote
+  }).catch(() => undefined)
+}
+
 export async function ensureCrossHostDelegateBridgeForSend(args: {
   targetEnvironmentId: string
   remoteWorktreeId: string

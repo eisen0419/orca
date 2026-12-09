@@ -7,11 +7,31 @@ import {
   toRuntimeExecutionHostId
 } from '../../../../shared/execution-host/execution-host'
 import type { OrchestrationAgentReference } from '../../../../shared/orchestration/mailbox/orchestration-agent-reference'
-import type {
-  CrossHostDelegateCatalogAgent,
-  CrossHostDelegateCatalogResult
-} from '../../../../shared/rpc-contract/cross-host/cross-host-delegate-params'
+import type { CrossHostDelegateCatalogResult } from '../../../../shared/rpc-contract/cross-host/cross-host-delegate-params'
 import type { NativeChatRoomMention } from './composer/native-chat-composer-types'
+import {
+  DEFAULT_FALLBACK_CLIENT_AGENTS,
+  decodeCrossHostPickValue,
+  encodeCrossHostPickValue,
+  ensureCrossHostClientCatalogLoaded,
+  getCrossHostClientCatalogSnapshot,
+  resetCrossHostClientCatalogCacheForTests,
+  subscribeCrossHostClientCatalog,
+  useCrossHostClientDelegateCatalog
+} from './cross-host-client-catalog-store'
+import {
+  buildCrossHostDelegateModelReference,
+  toCrossHostModelKey,
+  useCrossHostModelPickerPreferences,
+  type CrossHostModelPickerPreferences
+} from './cross-host-model-picker-preferences'
+
+export {
+  decodeCrossHostPickValue,
+  encodeCrossHostPickValue,
+  resetCrossHostClientCatalogCacheForTests,
+  useCrossHostClientDelegateCatalog
+}
 
 export type CrossHostComposerAgentEntry = {
   value: string
@@ -28,74 +48,7 @@ export type CrossHostEnvironmentSummary = {
 export type CrossHostMentionBuildOptions = {
   activeRuntimeEnvironmentId?: string | null
   clientCatalog?: Pick<CrossHostDelegateCatalogResult, 'machineName' | 'agents'> | null
-}
-
-const DEFAULT_FALLBACK_CLIENT_AGENTS: readonly CrossHostDelegateCatalogAgent[] = [
-  {
-    agent: 'codex',
-    label: 'Codex',
-    models: []
-  },
-  {
-    agent: 'antigravity',
-    label: 'Antigravity',
-    models: []
-  }
-]
-
-let cachedClientCatalog: CrossHostDelegateCatalogResult | null = null
-let catalogFetchInflight: Promise<void> | null = null
-let lastCatalogFetchAt = 0
-const CATALOG_REFRESH_INTERVAL_MS = 60_000
-const catalogListeners = new Set<() => void>()
-
-export function resetCrossHostClientCatalogCacheForTests(): void {
-  cachedClientCatalog = null
-  catalogFetchInflight = null
-  lastCatalogFetchAt = 0
-  for (const listener of catalogListeners) {
-    listener()
-  }
-}
-
-function subscribeClientCatalog(listener: () => void): () => void {
-  catalogListeners.add(listener)
-  return () => {
-    catalogListeners.delete(listener)
-  }
-}
-
-function getClientCatalogSnapshot(): CrossHostDelegateCatalogResult | null {
-  return cachedClientCatalog
-}
-
-function ensureClientCatalogLoaded(): void {
-  if (
-    catalogFetchInflight ||
-    (cachedClientCatalog && Date.now() - lastCatalogFetchAt < CATALOG_REFRESH_INTERVAL_MS)
-  ) {
-    return
-  }
-  const runtimeApi = typeof window !== 'undefined' ? window.api?.runtime : undefined
-  if (!runtimeApi?.call) {
-    return
-  }
-  catalogFetchInflight = runtimeApi
-    .call({ method: 'crossHostDelegate.catalog', params: {} })
-    .then((response) => {
-      if (response.ok && response.result) {
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: crossHostDelegate.catalog returns CrossHostDelegateCatalogResult.
-        cachedClientCatalog = response.result as CrossHostDelegateCatalogResult
-        lastCatalogFetchAt = Date.now()
-        for (const listener of catalogListeners) {
-          listener()
-        }
-      }
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      catalogFetchInflight = null
-    })
+  pickerPreferences?: CrossHostModelPickerPreferences
 }
 
 function sanitizeHostToken(name: string, fallbackId: string): string {
@@ -150,7 +103,8 @@ function makeEntry(input: {
 
 function buildClientDelegateEntries(
   catalog: Pick<CrossHostDelegateCatalogResult, 'machineName' | 'agents'> | null | undefined,
-  isRemoteCoordinatorSession: boolean
+  isRemoteCoordinatorSession: boolean,
+  prefs?: CrossHostModelPickerPreferences
 ): CrossHostComposerAgentEntry[] {
   const machineLabel = catalog?.machineName?.trim() || 'Client Mac'
   const agents =
@@ -158,39 +112,39 @@ function buildClientDelegateEntries(
   const entries: CrossHostComposerAgentEntry[] = []
 
   for (const agentGroup of agents) {
-    const defaultModel = agentGroup.models.find((m) => m.isDefault) ?? agentGroup.models[0]
-    const defaultEffortSuffix = defaultModel?.defaultEffort ? `#${defaultModel.defaultEffort}` : ''
-
     if (isRemoteCoordinatorSession) {
-      // Top-level quick entry for the agent using its default model on the client machine.
-      const quickAddress = defaultModel
-        ? `delegate:${agentGroup.agent}/${defaultModel.id}${defaultEffortSuffix}@client`
-        : `delegate:${agentGroup.agent}@client`
-      entries.push(
-        makeEntry({
-          agent: agentGroup.agent,
-          name: defaultModel
-            ? `${agentGroup.label} · ${defaultModel.label}`
-            : `${agentGroup.label} · ${machineLabel}`,
-          address: quickAddress,
-          hostKey: LOCAL_EXECUTION_HOST_ID,
-          detail: `Run ${agentGroup.label}${defaultModel ? ` (${defaultModel.id})` : ''} on ${machineLabel}`,
-          note: defaultModel ? '默认模型 · 免弹窗直答' : '免弹窗直答',
-          hostBadge: machineLabel
-        })
-      )
-
-      // Concrete selectable model rows (T3 Code style @GPT-6.2-Sol, @Gemini 4 Neon, etc.).
-      for (const model of agentGroup.models) {
-        if (defaultModel && model.id === defaultModel.id) {
-          continue
-        }
-        const effortSuffix = model.defaultEffort ? `#${model.defaultEffort}` : ''
+      if (agentGroup.models.length === 0) {
         entries.push(
           makeEntry({
             agent: agentGroup.agent,
-            name: `${agentGroup.label} · ${model.label}`,
-            address: `delegate:${agentGroup.agent}/${model.id}${effortSuffix}@client`,
+            name: `${agentGroup.label} · ${machineLabel}`,
+            address: `delegate:${agentGroup.agent}@client`,
+            hostKey: LOCAL_EXECUTION_HOST_ID,
+            detail: `Run ${agentGroup.label} on ${machineLabel}`,
+            note: '免弹窗直答',
+            hostBadge: machineLabel
+          })
+        )
+        continue
+      }
+      const orderedModels = [...agentGroup.models].sort((left, right) => {
+        const leftFav = prefs?.favorites.includes(toCrossHostModelKey(agentGroup.agent, left.id))
+        const rightFav = prefs?.favorites.includes(toCrossHostModelKey(agentGroup.agent, right.id))
+        if (Boolean(leftFav) !== Boolean(rightFav)) {
+          return leftFav ? -1 : 1
+        }
+        if (Boolean(left.isDefault) !== Boolean(right.isDefault)) {
+          return left.isDefault ? -1 : 1
+        }
+        return 0
+      })
+      for (const model of orderedModels) {
+        const built = buildCrossHostDelegateModelReference({ agentGroup, model, prefs })
+        entries.push(
+          makeEntry({
+            agent: agentGroup.agent,
+            name: built.reference.label,
+            address: built.reference.address,
             hostKey: LOCAL_EXECUTION_HOST_ID,
             detail: `Run ${agentGroup.label} (${model.id}) on ${machineLabel}`,
             note: model.description ?? '免弹窗直答',
@@ -210,12 +164,12 @@ function buildClientDelegateEntries(
         })
       )
       for (const model of agentGroup.models.slice(0, 4)) {
-        const effortSuffix = model.defaultEffort ? `#${model.defaultEffort}` : ''
+        const built = buildCrossHostDelegateModelReference({ agentGroup, model, prefs })
         entries.push(
           makeEntry({
             agent: agentGroup.agent,
-            name: `${agentGroup.label} · ${model.label}`,
-            address: `delegate:${agentGroup.agent}/${model.id}${effortSuffix}@client`,
+            name: built.reference.label,
+            address: built.reference.address,
             hostKey: LOCAL_EXECUTION_HOST_ID,
             detail: `One-step ${agentGroup.label} (${model.id}) ask on ${machineLabel}`,
             hostBadge: machineLabel
@@ -246,7 +200,6 @@ export function buildCrossHostComposerAgentMentions(
 
   const remoteEntries: CrossHostComposerAgentEntry[] = []
   for (const env of ordered) {
-    // Inside a remote Claude coordinator tab on `env`, never offer spawning workers back on `env` itself.
     if (isRemoteSession && env.id === options?.activeRuntimeEnvironmentId) {
       continue
     }
@@ -272,7 +225,11 @@ export function buildCrossHostComposerAgentMentions(
     )
   }
 
-  const clientEntries = buildClientDelegateEntries(options?.clientCatalog, isRemoteSession)
+  const clientEntries = buildClientDelegateEntries(
+    options?.clientCatalog,
+    isRemoteSession,
+    options?.pickerPreferences
+  )
   return isRemoteSession
     ? [...clientEntries, ...remoteEntries]
     : [...remoteEntries, ...clientEntries]
@@ -286,26 +243,29 @@ export function useCrossHostComposerAgentMentions(activeRuntimeEnvironmentId?: s
   const rawEnvironments = useAppStateValue((state) => state.runtimeEnvironments)
   const removedIds = useAppStateValue((state) => state.removedRuntimeEnvironmentIds)
   const clientCatalog = useSyncExternalStore(
-    subscribeClientCatalog,
-    getClientCatalogSnapshot,
+    subscribeCrossHostClientCatalog,
+    getCrossHostClientCatalogSnapshot,
     () => null
   )
+  const pickerPreferences = useCrossHostModelPickerPreferences()
 
   useEffect(() => {
-    ensureClientCatalogLoaded()
+    ensureCrossHostClientCatalogLoaded()
   }, [activeRuntimeEnvironmentId])
 
   return useMemo(() => {
     const active = (rawEnvironments ?? []).filter((env) => !removedIds?.has(env.id))
     const entries = buildCrossHostComposerAgentMentions(active, {
       activeRuntimeEnvironmentId,
-      clientCatalog
+      clientCatalog,
+      pickerPreferences
     })
     const byValue = new Map(entries.map((entry) => [entry.value, entry]))
     return {
       mentions: entries.map((entry) => entry.mention),
-      referenceOf: (value: string) => byValue.get(value)?.reference,
+      referenceOf: (value: string) =>
+        byValue.get(value)?.reference ?? decodeCrossHostPickValue(value) ?? undefined,
       mentionOf: (value: string) => byValue.get(value)?.mention
     }
-  }, [rawEnvironments, removedIds, activeRuntimeEnvironmentId, clientCatalog])
+  }, [rawEnvironments, removedIds, activeRuntimeEnvironmentId, clientCatalog, pickerPreferences])
 }

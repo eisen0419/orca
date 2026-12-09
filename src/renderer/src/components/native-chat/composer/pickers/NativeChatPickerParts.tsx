@@ -4,7 +4,7 @@ import type { SkillSourceKind } from '../../../../../../shared/skills/discovery/
 import type { NativeChatPickerItem } from '../../../../../../shared/native-chat/input/composer/native-chat-picker-items'
 // The `@`, `/` and `$` menus' shared pieces: the portaled listbox, an option row and a status line.
 import { createPortal } from 'react-dom'
-import { autoUpdate, computePosition, offset, size } from '@floating-ui/dom'
+import { autoUpdate, computePosition, offset, shift, size } from '@floating-ui/dom'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/class-names'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
@@ -31,10 +31,14 @@ export function PickerStatus({
 export function PickerListbox({
   id,
   maxHeight = 'calc(var(--spacing) * 72)',
+  panelWidth,
+  className,
   children
 }: {
   id: string
   maxHeight?: string
+  panelWidth?: string
+  className?: string
   children: React.ReactNode
 }): React.JSX.Element {
   const marker = useRef<HTMLSpanElement>(null)
@@ -65,10 +69,13 @@ export function PickerListbox({
         placement: 'top-start',
         middleware: [
           offset(4),
+          shift({ padding: 8 }),
           size({
             padding: 8,
-            apply: ({ rects, availableHeight }) => {
-              floating.style.width = `${rects.reference.width}px`
+            apply: ({ rects, availableWidth, availableHeight }) => {
+              floating.style.width = panelWidth
+                ? `min(${panelWidth}, ${Math.max(0, availableWidth)}px)`
+                : `${rects.reference.width}px`
               floating.style.maxHeight = `min(${maxHeight}, ${Math.max(0, availableHeight)}px)`
             }
           })
@@ -78,7 +85,7 @@ export function PickerListbox({
         floating.style.top = `${y}px`
       })
     })
-  }, [container, maxHeight])
+  }, [container, maxHeight, panelWidth])
   return (
     <>
       <span ref={marker} />
@@ -89,7 +96,11 @@ export function PickerListbox({
             id={id}
             role="listbox"
             data-focus-behavior="composer-suggestions"
-            className={`scrollbar-sleek fixed left-0 top-0 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-floating ${inOverlay ? 'z-[70]' : 'z-50'}`}
+            className={cn(
+              'scrollbar-sleek fixed left-0 top-0 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-floating',
+              inOverlay ? 'z-[70]' : 'z-50',
+              className
+            )}
           >
             {children}
           </div>,

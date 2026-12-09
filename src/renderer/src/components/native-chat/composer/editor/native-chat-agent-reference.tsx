@@ -70,7 +70,15 @@ export const NativeChatAgentReference = Node.create({
   ]
 })
 
-/** A draft holds each agent once: references already in it, or repeated in the list, are skipped. */
+function delegateBaseModelIdentity(address: string): string | null {
+  const match = /^delegate:([a-z0-9_-]+(?:\/[a-zA-Z0-9._:/-]+?)?)(?:#[a-z0-9_-]+)?@client$/i.exec(
+    address
+  )
+  return match?.[1] ? match[1].toLowerCase() : null
+}
+
+/** A draft holds each agent once: references already in it are skipped, while re-picking a client
+ *  delegate model with a new reasoning effort updates its existing pill in place. */
 export function insertAgentReferences(
   editor: Editor,
   candidates: OrchestrationAgentReference[]
@@ -79,15 +87,49 @@ export function insertAgentReferences(
     return
   }
   const present = new Set<string>()
-  editor.state.doc.descendants((node) => {
+  const delegatePosByBase = new Map<string, number>()
+  editor.state.doc.descendants((node, pos) => {
     if (node.type.name === NativeChatAgentReference.name) {
-      present.add(`${node.attrs.hostKey}\0${node.attrs.address}`)
+      const hostKey = String(node.attrs.hostKey ?? '')
+      const address = String(node.attrs.address ?? '')
+      present.add(`${hostKey}\0${address}`)
+      const baseIdentity = delegateBaseModelIdentity(address)
+      if (baseIdentity) {
+        delegatePosByBase.set(`${hostKey}\0${baseIdentity}`, pos)
+      }
     }
   })
-  const references = candidates.filter(({ hostKey, address }) => {
-    const key = `${hostKey}\0${address}`
-    return !present.has(key) && Boolean(present.add(key))
-  })
+
+  const inPlaceUpdates: { pos: number; attrs: OrchestrationAgentReference }[] = []
+  const references: OrchestrationAgentReference[] = []
+  for (const candidate of candidates) {
+    const exactKey = `${candidate.hostKey}\0${candidate.address}`
+    if (present.has(exactKey)) {
+      continue
+    }
+    present.add(exactKey)
+    const baseIdentity = delegateBaseModelIdentity(candidate.address)
+    const existingPos = baseIdentity
+      ? delegatePosByBase.get(`${candidate.hostKey}\0${baseIdentity}`)
+      : undefined
+    if (existingPos !== undefined) {
+      inPlaceUpdates.push({ pos: existingPos, attrs: candidate })
+    } else {
+      references.push(candidate)
+    }
+  }
+
+  if (inPlaceUpdates.length > 0) {
+    let tr = closeHistory(editor.state.tr)
+    for (const update of inPlaceUpdates) {
+      tr = tr.setNodeMarkup(update.pos, undefined, {
+        ...update.attrs,
+        agentType: update.attrs.agentType ?? ''
+      })
+    }
+    editor.view.dispatch(closeHistory(tr))
+  }
+
   if (references.length === 0) {
     return
   }

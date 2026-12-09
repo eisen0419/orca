@@ -125,10 +125,10 @@ export function buildDelegatedCliArgs(input: {
     }
     case 'opencode': {
       const args = ['run', '--dir', cwd, '--pure', '--auto']
-      if (model) {
+      if (model && model !== 'default') {
         args.push('-m', model)
       }
-      if (effort) {
+      if (effort && effort !== 'auto') {
         args.push('--variant', effort)
       }
       args.push(prompt)
@@ -139,7 +139,7 @@ export function buildDelegatedCliArgs(input: {
       if (model) {
         args.push('--model', model)
       }
-      if (effort) {
+      if (effort && effort !== 'auto') {
         args.push('--thinking', effort)
       }
       args.push('-p', prompt)

@@ -29,6 +29,7 @@ import { NativeChatMentionChatList } from './NativeChatMentionChatList'
 import { cn } from '@/lib/class-names'
 import { localizeSlashCommandDescription } from './native-chat-slash-command-descriptions'
 import { nativeChatPickerEmptyText } from './native-chat-picker-empty-text'
+import { useCrossHostInlineMentionMenu } from '../../model-mention-picker/CrossHostInlineMentionMenu'
 
 export const NativeChatPickerMenu = memo(function NativeChatPickerMenu({
   autocomplete,
@@ -239,6 +240,12 @@ export const NativeChatMentionMenu = memo(function NativeChatMentionMenu({
   const selectedIndex = Math.min(activeIndex, files.length - 1)
   const chats = room?.chats
   const drilled = chats?.drill.open ?? null
+  const crossHostInlineMenu = useCrossHostInlineMentionMenu({
+    query: room?.query ?? '',
+    drilled: Boolean(drilled),
+    listboxId,
+    onChoose
+  })
 
   useEffect(() => {
     activeItemRef.current?.scrollIntoView({ block: 'nearest' })
@@ -260,6 +267,10 @@ export const NativeChatMentionMenu = memo(function NativeChatMentionMenu({
     const timer = setTimeout(() => prefetch(botId), BOT_CHATS_PREFETCH_MS)
     return () => clearTimeout(timer)
   }, [prefetch, hovered, highlighted, drilled])
+
+  if (crossHostInlineMenu) {
+    return crossHostInlineMenu
+  }
 
   if (chats && drilled) {
     const member = room?.mentions.find((entry) => entry.id === drilled.botId)
