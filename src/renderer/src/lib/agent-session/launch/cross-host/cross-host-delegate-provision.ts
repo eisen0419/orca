@@ -14,6 +14,7 @@ import {
   type RemoteRpcCallFn
 } from './cross-host-stock-file-sync'
 import { resolvePairedLocalWorktreeForRemote } from './sync-cross-host-workspace-matching'
+import { getCrossHostInlineSession } from './cross-host-inline-session-registry'
 
 export { buildRemoteDelegateLocalScriptSource }
 
@@ -246,7 +247,17 @@ export async function provisionCrossHostDelegateBridge(args: {
 export async function ensureCrossHostDelegateBridgeForSend(args: {
   targetEnvironmentId: string
   remoteWorktreeId: string
+  sessionId?: string | null
 }): Promise<void> {
+  const inlineBinding = getCrossHostInlineSession(args.sessionId)
+  if (inlineBinding && inlineBinding.remoteEnvironmentId === args.targetEnvironmentId) {
+    await provisionCrossHostDelegateBridge({
+      targetEnvironmentId: args.targetEnvironmentId,
+      remoteWorktreeSelector: `id:${inlineBinding.remoteWorktreeId}`,
+      localWorktreeId: inlineBinding.localWorktreeId
+    }).catch(() => undefined)
+    return
+  }
   const state = useAppStore.getState()
   const pairedLocal = resolvePairedLocalWorktreeForRemote(
     state,

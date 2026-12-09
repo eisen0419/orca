@@ -31,6 +31,10 @@ export type StructuredAgentLaunchOptions = StructuredLaunchPromptOptions & {
   forkRequiresInheritedOriginal?: boolean
   /** The host the route decided on; read only by the caller that starts the launch. */
   executionHostId?: ExecutionHostId
+  /** Backing remote worktree ID when a cross-host chat mounts inline inside a local worktree. */
+  remoteWorktreeId?: string
+  /** Synchronously called when the structured session ID is minted. */
+  onSessionMinted?: (sessionId: string) => void
   /** The saved selection a paired host reported it will seed; read only by the starting caller. */
   hostSeedOptions?: Readonly<Record<string, string>>
   /** Explicit encoded action input, captured durably before any asynchronous preparation. */

@@ -30,6 +30,7 @@ import { getWorktreeGitIdentityDisplay } from '../../../../../../shared/worktree
 import { createNativeChatTabOwnerSelector } from '../../pane/ownership/native-chat-tab-owner'
 import { FILE_LINK_CONTEXT_INPUT_KEYS } from '../../links/actions/native-chat-file-link-context'
 import { resolveNativeChatTabDirectory } from '../../pane/routing/native-chat-tab-directory'
+import { getCrossHostInlineSessionByTabId } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import type { AppState } from '@/store/types'
 import type { Repo } from '../../../../../../shared/repository/repo-types'
 import type { NativeChatStructuredComposerTransport } from '../submit/native-chat-structured-composer-transport'
@@ -123,18 +124,23 @@ export function createNativeChatComposerWorkspaceSelector(
     ]
     if (!inputs || next.some((input, index) => input !== inputs?.[index])) {
       inputs = next
+      const inlineBinding = getCrossHostInlineSessionByTabId(tabId)
       const host = pendingOwner
         ? pendingOwner.hostId
         : (explicitHost ?? getKnownExecutionHostIdForWorktree(state, worktreeId))
-      const path = worktreeId ? resolveNativeChatTabDirectory(state, tabId, worktreeId, host) : null
+      const catalogHost =
+        inlineBinding && inlineBinding.localWorktreeId === worktreeId ? ('local' as const) : host
+      const path = worktreeId
+        ? resolveNativeChatTabDirectory(state, tabId, worktreeId, catalogHost)
+        : null
       const row =
         path && worktreeId
           ? isFloatingWorkspaceId(worktreeId)
             ? floatingWorkspaceToWorktree(path)
-            : findKnownWorktreeById(catalog, worktreeId, host ?? undefined)
+            : findKnownWorktreeById(catalog, worktreeId, catalogHost ?? undefined)
           : undefined
       const repo = row
-        ? findIndexedRepoOwnerForHost(state.repos, row.repoId, host ?? 'local')
+        ? findIndexedRepoOwnerForHost(state.repos, row.repoId, catalogHost ?? 'local')
         : undefined
       context = {
         host: host && !isUnresolvedOwnerHostId(host) ? host : undefined,

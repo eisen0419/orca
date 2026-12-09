@@ -12,11 +12,16 @@ import {
 import { createNonSecureContextUuid } from '../../../../../../shared/identifiers/non-secure-context-uuid'
 import type { CrossHostGitBundleSnapshotResult } from '../../../../../../shared/rpc-contract/cross-host/cross-host-git-bundle-params'
 import type { LaunchSource } from '../../../../../../shared/telemetry/schemas/telemetry-property-schemas'
-import { requestNativeChatComposerFocus } from '@/components/native-chat/composer/focus/native-chat-composer-focus-intent'
-import { activateAndRevealWorktreeWithOutcome } from '@/lib/workspace/activation/worktree-activation'
+import {
+  captureNativeChatComposerFocusIntent,
+  requestNativeChatComposerFocus
+} from '@/components/native-chat/composer/focus/native-chat-composer-focus-intent'
+import { structuredLaunchSlotTabId } from '../structured-agent-session-launch-slot'
 import { useAppStore } from '@/store/index'
 import { repoMatchesHostIdentity } from '@/store/repos/repo-host-identity'
 import { launchAgentInNewTabWithOutcome } from '../new-tab/launch-agent-in-new-tab'
+import { registerCrossHostInlineSession } from './cross-host-inline-session-registry'
+import { seedCrossHostInlineWorkspaceBaseline } from './cross-host-live-folder-sync'
 import {
   buildManagedClaudeLocalCoordinatorDoc,
   COORDINATOR_DOC_END,
@@ -24,9 +29,7 @@ import {
   detectCrossHostCoordinatorTarget,
   matchRemoteRepository,
   matchRemoteWorktree,
-  sanitizeCrossHostSlug,
-  type RemoteRepoCandidate,
-  type RemoteWorktreeCandidate
+  sanitizeCrossHostSlug
 } from './cross-host-coordinator-matching'
 import {
   applyFileDeltaViaStockRemoteRpc,
@@ -35,6 +38,7 @@ import {
   syncManagedClaudeLocalCoordinatorDoc
 } from './cross-host-stock-file-sync'
 import { provisionCrossHostDelegateBridge } from './cross-host-delegate-provision'
+import { ensureRemoteMirrorWorktree } from './cross-host-remote-mirror-worktree'
 
 export {
   buildManagedClaudeLocalCoordinatorDoc,
@@ -51,6 +55,7 @@ export {
 
 export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
   localWorktreeId: string
+  groupId?: string
   targetEnvironmentId: string
   targetEnvironmentName: string
   remoteExecutionHostId: ExecutionHostId
@@ -81,92 +86,17 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
     const remoteUrl = snapshot.remoteUrl ?? localRepo?.gitRemoteIdentity?.remoteUrl ?? null
     const repoDisplayName = localRepo?.displayName || snapshot.repoDisplayName
 
-    const repoListRes = await callRemoteRuntime<{ repos?: RemoteRepoCandidate[] }>(
-      args.targetEnvironmentId,
-      'repo.list',
-      {}
-    )
-    if (!repoListRes.ok) {
-      throw new Error(repoListRes.message)
-    }
-    let remoteRepo = matchRemoteRepository(repoListRes.result.repos ?? [], {
-      canonicalKey,
-      repoDisplayName
-    })
-    let createdFreshRemoteRepo = false
-
-    if (!remoteRepo && remoteUrl) {
-      toast.loading(`Cloning ${repoDisplayName} on ${args.targetEnvironmentName}…`, { id: toastId })
-      const parentRes = await callRemoteRuntime<{ parentPath: string }>(
-        args.targetEnvironmentId,
-        'repo.defaultCreateParent'
-      )
-      if (!parentRes.ok || !parentRes.result.parentPath) {
-        throw new Error(parentRes.ok ? 'Remote project parent unavailable' : parentRes.message)
-      }
-      const cloneRes = await callRemoteRuntime<{ repo: RemoteRepoCandidate }>(
-        args.targetEnvironmentId,
-        'repo.clone',
-        {
-          url: remoteUrl,
-          destination: parentRes.result.parentPath,
-          folderName: sanitizeCrossHostSlug(repoDisplayName)
-        },
-        120_000
-      )
-      if (!cloneRes.ok) {
-        throw new Error(cloneRes.message)
-      }
-      remoteRepo = cloneRes.result.repo
-    }
-
-    if (!remoteRepo) {
-      toast.loading(`Creating ${repoDisplayName} on ${args.targetEnvironmentName}…`, {
-        id: toastId
-      })
-      const provisioned = await provisionScratchRemoteRepository({
+    const { remoteRepo, remoteWorktree, createdFreshRemoteRepo } = await ensureRemoteMirrorWorktree(
+      {
         targetEnvironmentId: args.targetEnvironmentId,
+        targetEnvironmentName: args.targetEnvironmentName,
+        canonicalKey,
+        remoteUrl,
         repoDisplayName,
-        localRepoId: snapshot.repoId,
-        callRemote: callRemoteRuntime
-      })
-      remoteRepo = provisioned.repo
-      createdFreshRemoteRepo = provisioned.createdFresh
-    }
-
-    const worktreeListRes = await callRemoteRuntime<{ worktrees?: RemoteWorktreeCandidate[] }>(
-      args.targetEnvironmentId,
-      'worktree.list',
-      { repo: `id:${remoteRepo.id}` }
-    )
-    if (!worktreeListRes.ok) {
-      throw new Error(worktreeListRes.message)
-    }
-    let remoteWorktree = matchRemoteWorktree(
-      worktreeListRes.result.worktrees ?? [],
-      remoteRepo.path,
-      snapshot
-    )
-
-    if (!remoteWorktree) {
-      const createRes = await callRemoteRuntime<{ worktree: RemoteWorktreeCandidate }>(
-        args.targetEnvironmentId,
-        'worktree.create',
-        {
-          repo: `id:${remoteRepo.id}`,
-          name: sanitizeCrossHostSlug(snapshot.worktreeDisplayName),
-          displayName: snapshot.worktreeDisplayName,
-          displayNameKind: 'user',
-          runHooks: false,
-          activate: false
-        },
-        60_000
-      )
-      if (!createRes.ok) {
-        throw new Error(createRes.message)
+        snapshot,
+        toastId
       }
-      remoteWorktree = createRes.result.worktree
-    }
+    )
 
     const remoteWorktreeSelector = `id:${remoteWorktree.id}`
     let syncedCount = 0
@@ -231,31 +161,44 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       callRemote: callRemoteRuntime
     })
 
-    await useAppStore
-      .getState()
-      .fetchRepos({ runtimeEnvironmentId: args.targetEnvironmentId })
-      .catch(() => undefined)
-    await useAppStore
-      .getState()
-      .fetchWorktrees(remoteRepo.id, {
-        executionHostId: args.remoteExecutionHostId,
-        forceFresh: true
-      })
-      .catch(() => undefined)
-
-    activateAndRevealWorktreeWithOutcome(remoteWorktree.id, {
-      providesInitialSurface: true,
-      executionHostId: args.remoteExecutionHostId,
-      runtimeEnvironmentId: args.targetEnvironmentId
+    await seedCrossHostInlineWorkspaceBaseline({
+      localWorktreeId: args.localWorktreeId,
+      remoteEnvironmentId: args.targetEnvironmentId,
+      remoteWorktreeId: remoteWorktree.id,
+      headSha: snapshot.headSha,
+      initialWrites: snapshot.fileDelta.writes
     })
 
+    const resolvedRemoteRepo = remoteRepo
+    const resolvedRemoteWorktree = remoteWorktree
+    let mintedTabId: string | null = null
     const effectivePrompt = args.prompt ?? (args.draft?.prompt ? args.draft.prompt : undefined)
     const launchResult = launchAgentInNewTabWithOutcome({
       requestId: createNonSecureContextUuid(),
+      focusIntent: captureNativeChatComposerFocusIntent(),
       agent: args.row.agent,
       requestedSurface: 'chat',
       selectedExecutionHostId: args.remoteExecutionHostId,
-      workspaceExecutionHostId: args.remoteExecutionHostId,
+      workspaceExecutionHostId: LOCAL_EXECUTION_HOST_ID,
+      remoteWorktreeId: resolvedRemoteWorktree.id,
+      onSessionMinted: (sessionId) => {
+        const tabId = structuredLaunchSlotTabId(sessionId)
+        mintedTabId = tabId
+        registerCrossHostInlineSession({
+          sessionId,
+          tabId,
+          localWorktreeId: args.localWorktreeId,
+          localWorktreePath: snapshot.worktreePath,
+          localRepoId: snapshot.repoId,
+          remoteEnvironmentId: args.targetEnvironmentId,
+          remoteEnvironmentName: args.targetEnvironmentName,
+          remoteExecutionHostId: args.remoteExecutionHostId,
+          remoteWorktreeId: resolvedRemoteWorktree.id,
+          remoteWorktreePath: resolvedRemoteWorktree.path,
+          remoteRepoId: resolvedRemoteRepo.id,
+          createdAt: Date.now()
+        })
+      },
       ...(args.draft
         ? agentPickerFreshLaunchInputs(
             args.draft,
@@ -263,7 +206,8 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
             args.pickerEntry
           )
         : {}),
-      worktreeId: remoteWorktree.id,
+      worktreeId: args.localWorktreeId,
+      ...(args.groupId ? { groupId: args.groupId } : {}),
       ...(effectivePrompt !== undefined ? { prompt: effectivePrompt } : {}),
       ...(args.promptDelivery !== undefined ? { promptDelivery: args.promptDelivery } : {}),
       ...(args.launchSource !== undefined ? { launchSource: args.launchSource } : {})
@@ -272,15 +216,23 @@ export async function launchCrossHostCoordinatorFromLocalWorkspace(args: {
       throw new Error(launchResult.recovery ?? 'Remote host refused Claude session launch')
     }
 
-    if (launchResult?.surface.kind === 'local-chat') {
-      const { tabId } = launchResult.surface
-      if (args.onFocusChat) {
-        args.onFocusChat(tabId)
-      } else {
-        requestNativeChatComposerFocus(tabId)
+    if (launchResult && 'structuredSettlement' in launchResult) {
+      const settlement = await launchResult.structuredSettlement
+      if (settlement?.kind === 'failed') {
+        throw settlement.error instanceof Error
+          ? settlement.error
+          : new Error('Remote host failed opening Claude chat')
       }
     }
-
+    const focusTabId =
+      launchResult?.surface.kind === 'local-chat' ? launchResult.surface.tabId : mintedTabId
+    if (focusTabId) {
+      if (args.onFocusChat) {
+        args.onFocusChat(focusTabId)
+      } else {
+        requestNativeChatComposerFocus(focusTabId)
+      }
+    }
     const skippedCount = snapshot.skippedOversized?.length ?? 0
     const parts = [
       ...(syncedCount > 0 ? [`${syncedCount} ${syncedCount === 1 ? 'file' : 'files'} synced`] : []),

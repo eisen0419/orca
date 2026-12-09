@@ -41,6 +41,14 @@ export const CrossHostGitBundleApplyParams = lazyZodSchema(() =>
   }).strict()
 )
 
+export const CrossHostGitDeltaParams = lazyZodSchema(() =>
+  WorktreeSelector.extend({
+    knownHashes: z.record(z.string(), z.string().max(128)).optional(),
+    baselinePaths: z.array(z.string().min(1).max(4096)).max(4096).optional(),
+    maxBytes: z.number().int().positive().max(CROSS_HOST_GIT_BUNDLE_MAX_BYTES).optional()
+  }).strict()
+)
+
 export type CrossHostGitFileWrite = {
   relativePath: string
   contentBase64: string
@@ -75,4 +83,18 @@ export type CrossHostGitBundleApplyResult = {
   appliedDeletes: number
   appliedStagedPaths?: number
   headSha: string | null
+}
+
+export type CrossHostGitDeltaEntry = {
+  relativePath: string
+  sha256: string
+  size: number
+  contentBase64?: string
+}
+
+export type CrossHostGitDeltaResult = {
+  headSha: string | null
+  branch: string | null
+  entries: CrossHostGitDeltaEntry[]
+  deletedPaths: string[]
 }

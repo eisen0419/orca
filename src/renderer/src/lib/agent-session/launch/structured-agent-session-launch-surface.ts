@@ -15,6 +15,7 @@ import { defaultAgentChatLabel } from '../../../../../shared/agent-session/conve
 import { structuredAgentSessionTabId } from '../../../../../shared/agent-session/view/structured-agent-session-projection'
 import { findTabByIdOrChatAlias } from '../../../../../shared/agent-session/view/structured-agent-session-tab'
 import { structuredLaunchSlotTabId } from './structured-agent-session-launch-slot'
+import { updateCrossHostInlineSessionTabId } from './cross-host/cross-host-inline-session-registry'
 import { useAppStore } from '@/store/index'
 import { resolveUnifiedTabCreatePlacement } from '@/store/slices/tabs/tabs-create-placement'
 import type { StructuredLaunchSurfaceAddress } from './structured-agent-session-launch-record'
@@ -178,6 +179,7 @@ export function openStructuredAgentSessionProvisionalTab(args: {
   }
   // The id the launch's create carries, so this window and the host save the tab alike.
   const tabId = structuredLaunchSlotTabId(args.sessionId)
+  updateCrossHostInlineSessionTabId(args.sessionId, tabId)
   const record = readStructuredAgentLaunchRecord(args.sessionId)
   const address =
     record?.executionHostId === args.executionHostId ? record.surfaceAddress : undefined

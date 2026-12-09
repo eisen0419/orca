@@ -1,6 +1,7 @@
 // Build main-owned frame slices through Serializer/restore builders (E2a); global selection stays window-owned, remote server workspaces mirror-owned. Sleeping/closed records, default marks and startup reattach remain outside frames.
 
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/execution-host'
+import { crossHostInlineSessionOwner } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import type {
   CarriedSessionFields,
   DesktopLayoutView,
@@ -112,7 +113,12 @@ function stampExecutionHosts(
         key,
         entries.map((entry) => ({
           ...entry,
-          executionHostId: hostByTabId.get(entry.id) ?? entry.executionHostId
+          executionHostId:
+            (entry.contentType === 'agent-session'
+              ? crossHostInlineSessionOwner(entry.entityId)
+              : null) ??
+            hostByTabId.get(entry.id) ??
+            entry.executionHostId
         }))
       ]
     })

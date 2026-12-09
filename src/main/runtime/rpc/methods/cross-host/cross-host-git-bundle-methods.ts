@@ -13,7 +13,9 @@ import {
 import {
   CrossHostGitBundleApplyParams,
   CrossHostGitBundleSnapshotParams,
-  type CrossHostGitBundleSnapshotResult
+  CrossHostGitDeltaParams,
+  type CrossHostGitBundleSnapshotResult,
+  type CrossHostGitDeltaResult
 } from '../../../../../shared/rpc-contract/cross-host/cross-host-git-bundle-params'
 import {
   discoverCrossHostClientAgents,
@@ -29,6 +31,7 @@ import {
   applyCrossHostGitSnapshot,
   createCrossHostGitSnapshot
 } from '../../../../cross-host-coordinator/cross-host-git-bundle'
+import { scanCrossHostLocalDelta } from '../../../../cross-host-coordinator/cross-host-git-delta'
 import { defineMethod, notShared } from '../../core'
 
 export const CROSS_HOST_GIT_BUNDLE_METHODS = [
@@ -72,6 +75,21 @@ export const CROSS_HOST_GIT_BUNDLE_METHODS = [
         fileDelta: params.fileDelta,
         stagedPaths: params.stagedPaths,
         allowDivergedTarget: params.allowDivergedTarget
+      })
+    }
+  }),
+  defineMethod({
+    name: 'crossHostGitBundle.delta',
+    ...notShared('workspace'),
+    params: CrossHostGitDeltaParams,
+    handler: async (params, { runtime }): Promise<CrossHostGitDeltaResult> => {
+      const worktree = await runtime.showManagedWorktree(params.worktree, undefined, {
+        matchFolders: true
+      })
+      return scanCrossHostLocalDelta(worktree.path, {
+        knownHashes: params.knownHashes,
+        baselinePaths: params.baselinePaths,
+        ...(params.maxBytes ? { maxBytes: params.maxBytes } : {})
       })
     }
   }),

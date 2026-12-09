@@ -15,6 +15,7 @@ import type { WorktreeRuntimeOwnerState } from '@/lib/workspace/ownership/worktr
 import { isTwinWorkspace, namedHostForOwnerRef } from '@/lib/workspace/ownership/resolve-owner'
 import { recordedWorkspaceOwner } from '@/lib/workspace/ownership/recorded-workspace-owner'
 import { LOCAL_STRUCTURED_SESSION_OWNER } from '../local-sessions/local-structured-session-owner'
+import { crossHostInlineSessionOwner } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import { runtimeRpcTargetForAuthorityKey } from '../../rpc/targets/runtime-client-target'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 
@@ -57,7 +58,7 @@ export function resolveStructuredAgentSessionOwner(
  */
 export function structuredAgentSessionTargetForTab(
   state: WorktreeRuntimeOwnerState,
-  tab: Pick<Tab, 'worktreeId' | 'executionHostId'>
+  tab: Pick<Tab, 'worktreeId' | 'executionHostId'> & { entityId?: string }
 ): RuntimeClientTarget | null {
   return structuredAgentSessionTargetForHost(structuredAgentSessionOwnerForTab(state, tab))
 }
@@ -65,9 +66,13 @@ export function structuredAgentSessionTargetForTab(
 /** The host recorded for an existing chat, as a string a store selector can compare. */
 export function structuredAgentSessionOwnerForTab(
   state: WorktreeRuntimeOwnerState,
-  tab: Pick<Tab, 'worktreeId' | 'executionHostId'>
+  tab: Pick<Tab, 'worktreeId' | 'executionHostId'> & { entityId?: string }
 ): ExecutionHostId | null {
-  return tab.executionHostId ?? resolveStructuredAgentSessionOwner(state, tab.worktreeId)
+  return (
+    crossHostInlineSessionOwner(tab.entityId) ??
+    tab.executionHostId ??
+    resolveStructuredAgentSessionOwner(state, tab.worktreeId)
+  )
 }
 
 /** Automatic transfer cannot treat a selected twin or the routing default as ownership evidence. */

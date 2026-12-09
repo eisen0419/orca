@@ -20,6 +20,7 @@ import {
   structuredAgentSessionTargetForHost
 } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
+import { getCrossHostInlineSession } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import { StructuredAgentSessionOwnerUnresolvedError } from '@/lib/agent-session/launch/structured-agent-session-launch-errors'
 import type { StructuredAgentSessionCreateGate } from '@/lib/agent-session/launch/structured-agent-session-launch-errors'
 import './structured-agent-session-launch-abandon'
@@ -93,17 +94,24 @@ export function createStructuredAgentSessionLaunchIntent(
   resumeFrom?: StructuredAgentSessionResumeSource,
   hostSeedOptions?: LaunchSeed,
   activate = true,
-  forkFrom?: StructuredAgentSessionForkSource
+  forkFrom?: StructuredAgentSessionForkSource,
+  crossHostInline?: {
+    remoteWorktreeId?: string
+    onSessionMinted?: (sessionId: string) => void
+  }
 ): StructuredAgentSessionLaunchIntent {
   const owner = structuredAgentSessionOwnerTarget(
     worktreeId,
     executionHostId ?? resolveStructuredAgentSessionOwner(useAppStore.getState(), worktreeId)
   )
   const sessionId = createOrcaSessionId(createNonSecureContextUuid)
+  crossHostInline?.onSessionMinted?.(sessionId)
+  const remoteWorktreeId =
+    crossHostInline?.remoteWorktreeId ?? getCrossHostInlineSession(sessionId)?.remoteWorktreeId
   if (activate) {
     recordWebSessionFocusIntent(
       structuredAgentSessionFocusOwner(owner.target),
-      worktreeId,
+      remoteWorktreeId ?? worktreeId,
       `agent-session:${sessionId}`,
       undefined,
       resolveWebSessionVisibleTabId(useAppStore.getState(), worktreeId)
@@ -118,7 +126,8 @@ export function createStructuredAgentSessionLaunchIntent(
     hostSeedOptions,
     forkFrom,
     // New chats keep the legacy id until pane keys address the tab by its own id.
-    undefined
+    undefined,
+    remoteWorktreeId
   )
 }
 
@@ -130,9 +139,12 @@ function buildStructuredAgentSessionLaunchIntent(
   resumeFrom: StructuredAgentSessionResumeSource | undefined,
   hostSeedOptions: LaunchSeed,
   forkFrom: StructuredAgentSessionForkSource | undefined,
-  tabId: string | undefined
+  tabId: string | undefined,
+  remoteWorktreeId?: string
 ): StructuredAgentSessionLaunchIntent {
   const state = useAppStore.getState()
+  const executionWorktreeId =
+    remoteWorktreeId ?? getCrossHostInlineSession(sessionId)?.remoteWorktreeId ?? worktreeId
   return {
     sessionId,
     worktreeId,
@@ -141,7 +153,7 @@ function buildStructuredAgentSessionLaunchIntent(
     agent,
     params: structuredAgentSessionCreateParams({
       sessionId,
-      worktree: toRuntimeWorktreeSelector(worktreeId),
+      worktree: toRuntimeWorktreeSelector(executionWorktreeId),
       agent,
       ...(resumeFrom ? { resumeFrom } : {}),
       ...(forkFrom ? { forkFrom } : {}),
@@ -224,7 +236,9 @@ export function restoreStructuredAgentSessionLaunchIntent(args: {
         expectedRuntimeFence: args.expectedRuntimeFence,
         payloadFingerprint: args.payloadFingerprint
       },
-      worktree: toRuntimeWorktreeSelector(args.worktreeId),
+      worktree: toRuntimeWorktreeSelector(
+        getCrossHostInlineSession(args.sessionId)?.remoteWorktreeId ?? args.worktreeId
+      ),
       agent: args.agent,
       ...(args.resumeFrom ? { resumeFrom: args.resumeFrom } : {}),
       ...(args.forkFrom ? { forkFrom: args.forkFrom } : {}),

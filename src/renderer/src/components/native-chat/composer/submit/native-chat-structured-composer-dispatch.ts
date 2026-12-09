@@ -12,6 +12,7 @@ import type { StructuredAgentSessionCommandOutcome } from '../../../../../../sha
 import type { NativeChatStructuredComposerTransport } from './native-chat-structured-composer-transport'
 import type { NativeChatComposerImageAttachment } from '../../attachments/chips/native-chat-image-attachment'
 import type { StructuredAgentSessionSendRequest } from '../../session/structured/delivery/structured-agent-session-send-slot'
+import { syncCrossHostInlineWorkspaceBeforeSend } from '@/lib/agent-session/launch/cross-host/cross-host-live-folder-sync'
 
 /** The prompt a structured send carries: image chips become `[Image #N]`, numbered by their
  *  attachment order in this message. */
@@ -67,6 +68,9 @@ export async function dispatchNativeChatStructuredComposerText(
       error: agentSessionWriteNoticeText([...AGENT_SESSION_MESSAGE_TOO_LARGE_PARTS]),
       revealsTranscript: false
     }
+  }
+  if (transport.sessionId) {
+    await syncCrossHostInlineWorkspaceBeforeSend(transport.sessionId)
   }
   const request = { ...(skills.length > 0 ? { skills } : {}), ...intent }
   const admission =

@@ -2,6 +2,7 @@ import { isFloatingWorkspaceId } from '../../../../../../shared/workspace/identi
 import { resolveWorkspaceDirectory } from '@/lib/workspace/paths/workspace-directory'
 import type { WorkspaceDirectoryState } from '@/lib/workspace/paths/workspace-directory'
 import { firstRegisteredStructuredChatTab } from '@/lib/agent-session/tab-identity/structured-chat-tab-index'
+import { getCrossHostInlineSessionByTabId } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import type { ExecutionHostId } from '../../../../../../shared/execution-host/execution-host'
 import type { StructuredSessionLaunchDirectory } from '@/store/slices/agent-status/structured-sessions/structured-session-launch-directories'
 
@@ -30,6 +31,12 @@ export function resolveNativeChatTabDirectoryResolution(
   worktreeId: string,
   executionHostId?: ExecutionHostId | null
 ): NativeChatTabDirectoryResolution {
+  const inlineBinding = getCrossHostInlineSessionByTabId(tabId)
+  if (inlineBinding && inlineBinding.localWorktreeId === worktreeId) {
+    const directory =
+      resolveWorkspaceDirectory(state, worktreeId, 'local') ?? inlineBinding.localWorktreePath
+    return directory ? { status: 'resolved', directory } : { status: 'unavailable' }
+  }
   const structuredTab = isFloatingWorkspaceId(worktreeId)
     ? // The status bridge's own predicate, so no tab waits on a pin it never mirrors.
       firstRegisteredStructuredChatTab(state.unifiedTabsByWorktree?.[worktreeId], tabId)

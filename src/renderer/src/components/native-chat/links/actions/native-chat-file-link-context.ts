@@ -12,6 +12,7 @@ import {
   findNativeChatTabOwnerWorktreeId,
   createNativeChatTabOwnerSelector
 } from '../../pane/ownership/native-chat-tab-owner'
+import { getCrossHostInlineSessionByTabId } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 
 export type NativeChatFileLinkContext = {
   worktreeId: string
@@ -22,6 +23,10 @@ export type NativeChatFileLinkContext = {
   /** Where relative paths resolve when not worktreePath: a group member's own folder, or the
    *  sub-folder an adopted chat runs in. Opens stay in worktreeId. */
   pathBase?: string
+  /** Backing remote worktree root when a cross-host chat runs inline inside a local worktree. */
+  mirroredRemoteWorktreePath?: string
+  crossHostRemoteEnvironmentId?: string
+  crossHostRemoteWorktreeId?: string
 }
 
 export type NativeChatFileLinkState = Pick<
@@ -120,11 +125,22 @@ export function resolveNativeChatFileLinkContextForOwner(
     worktreePath,
     resolveNativeChatSessionFolder(state, terminalTabId, worktreeId)
   )
+  const inlineBinding = getCrossHostInlineSessionByTabId(terminalTabId)
+  const isInlineCrossHost = inlineBinding?.localWorktreeId === worktreeId
   return {
     worktreeId,
     worktreePath,
-    runtimeEnvironmentId: runtimeEnvironmentIdOrLocalUnlessTwin(state, worktreeId),
+    runtimeEnvironmentId: isInlineCrossHost
+      ? null
+      : runtimeEnvironmentIdOrLocalUnlessTwin(state, worktreeId),
     sourceTabId: terminalTabId,
-    ...(pathBase ? { pathBase } : {})
+    ...(pathBase ? { pathBase } : {}),
+    ...(isInlineCrossHost
+      ? {
+          mirroredRemoteWorktreePath: inlineBinding.remoteWorktreePath,
+          crossHostRemoteEnvironmentId: inlineBinding.remoteEnvironmentId,
+          crossHostRemoteWorktreeId: inlineBinding.remoteWorktreeId
+        }
+      : {})
   }
 }

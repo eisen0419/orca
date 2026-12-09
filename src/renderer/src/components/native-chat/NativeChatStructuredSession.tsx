@@ -23,6 +23,7 @@ import {
 } from './session/status/native-chat-view-state'
 import { useNativeChatFileLinkContext } from './links/actions/use-native-chat-file-link-context'
 import { useRecheckNativeChatFileLinksWhenTurnEnds } from './links/actions/use-native-chat-file-link-existence'
+import { useCrossHostInlineWorkspaceLiveSync } from '@/lib/agent-session/launch/cross-host/cross-host-live-folder-sync'
 import { useBotChatOwner } from '../bots/use-bot-chat-identity'
 import {
   NativeChatSlackMirrorContext,
@@ -83,6 +84,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
   const activeAgent = hostExecution.agent ?? props.agent
   const activeProps = activeAgent === props.agent ? props : { ...props, agent: activeAgent }
   useRecheckNativeChatFileLinksWhenTurnEnds(controller.isWorking)
+  useCrossHostInlineWorkspaceLiveSync(props.sessionId, controller.isWorking, props.isVisible)
   const { composerError, reportComposerError } = useNativeChatComposerError(
     controller.commandRefusalCauses,
     props.sessionId

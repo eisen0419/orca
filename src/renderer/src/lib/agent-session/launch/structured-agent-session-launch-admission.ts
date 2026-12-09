@@ -190,7 +190,7 @@ export function beginHostAdmittedStructuredLaunch(args: {
     try {
       const asked = await admitStructuredLaunchOnHost(
         args.target,
-        toRuntimeWorktreeSelector(args.worktreeId),
+        toRuntimeWorktreeSelector(plan.remoteWorktreeId ?? args.worktreeId),
         plan.agent,
         plan.resumeFrom && !args.resumeWritersChecked
           ? { providerSessionId: plan.resumeFrom.providerSessionId }

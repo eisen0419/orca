@@ -87,6 +87,7 @@ export function useTabAgentMenuLaunch({
       if (crossHostTarget) {
         void launchCrossHostCoordinatorFromLocalWorkspace({
           localWorktreeId: worktreeId,
+          groupId,
           targetEnvironmentId: crossHostTarget.environmentId,
           targetEnvironmentName: crossHostTarget.environmentName,
           remoteExecutionHostId: crossHostTarget.remoteExecutionHostId,

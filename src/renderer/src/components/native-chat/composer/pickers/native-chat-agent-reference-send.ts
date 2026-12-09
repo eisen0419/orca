@@ -156,7 +156,7 @@ export async function prepareAndSerializeNativeChatAgentReferences(
   text: string,
   submitted: { document?: JSONContent; pastedTextFiles?: Readonly<Record<string, string>> },
   layout: 'message' | 'goal' = 'message',
-  transport?: { runtimeEnvironmentId?: string | null; worktreeId?: string }
+  transport?: { runtimeEnvironmentId?: string | null; worktreeId?: string; sessionId?: string }
 ): Promise<string> {
   if (
     transport?.runtimeEnvironmentId &&
@@ -165,7 +165,8 @@ export async function prepareAndSerializeNativeChatAgentReferences(
   ) {
     await ensureCrossHostDelegateBridgeForSend({
       targetEnvironmentId: transport.runtimeEnvironmentId,
-      remoteWorktreeId: transport.worktreeId
+      remoteWorktreeId: transport.worktreeId,
+      sessionId: transport.sessionId
     })
   }
   return serializeNativeChatAgentReferences(

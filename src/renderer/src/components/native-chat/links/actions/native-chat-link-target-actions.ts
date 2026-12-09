@@ -85,11 +85,29 @@ export function nativeChatLinkActions(
   if (route.kind !== 'web' || !/^https?:/i.test(route.url)) {
     return null
   }
-  const routing = resolveNativeChatHttpLinkRouting(
-    useAppStore.getState(),
-    context.worktreeId,
-    route.url
-  )
+  const state = useAppStore.getState()
+  const webWorktreeId = context.crossHostRemoteWorktreeId ?? context.worktreeId
+  const routing = context.crossHostRemoteEnvironmentId
+    ? {
+        sourceOwner: {
+          kind: 'runtime' as const,
+          runtimeEnvironmentId: context.crossHostRemoteEnvironmentId
+        },
+        destinations: httpLinkActionDestinationsFor(
+          state.settings,
+          {
+            kind: 'runtime',
+            runtimeEnvironmentId: context.crossHostRemoteEnvironmentId
+          },
+          canOpenRemoteLinkInWorkspaceBrowser(state, webWorktreeId, {
+            kind: 'runtime',
+            runtimeEnvironmentId: context.crossHostRemoteEnvironmentId
+          }),
+          route.url,
+          webWorktreeId
+        )
+      }
+    : resolveNativeChatHttpLinkRouting(state, context.worktreeId, route.url)
   return {
     destination: route.url,
     kind: 'url',
@@ -99,14 +117,14 @@ export function nativeChatLinkActions(
         openNativeChatWebLink(
           route.url,
           {
-            worktreeId: context.worktreeId,
+            worktreeId: webWorktreeId,
             sourceTabId: context.sourceTabId,
             sourceOwner: routing.sourceOwner
           },
           destination
         ),
       {
-        worktreeId: context.worktreeId,
+        worktreeId: webWorktreeId,
         sourceTabId: context.sourceTabId,
         sourceOwner: routing.sourceOwner,
         url: route.url,
@@ -114,7 +132,7 @@ export function nativeChatLinkActions(
           openNativeChatWebLink(
             route.url,
             {
-              worktreeId: context.worktreeId,
+              worktreeId: webWorktreeId,
               sourceTabId: context.sourceTabId,
               sourceOwner: routing.sourceOwner
             },

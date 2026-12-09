@@ -3,6 +3,7 @@ import type { RuntimeMobileSessionTabsResult } from '../../../../../shared/remot
 import type { Tab } from '../../../../../shared/workspace-layout/tab-groups/tab-types'
 import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import { hasStructuredAgentSessionLaunchCancellationTombstone } from '@/lib/agent-session/launch/structured-agent-session-launch-registry'
+import { getCrossHostInlineSession } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import type { WebSessionTabsSyncState } from '../state'
 import {
   canAdoptInitialHostGroups,
@@ -49,11 +50,18 @@ export function prepareAgentTabSnapshot(args: {
     snapshot.tabGroups?.length &&
     canAdoptInitialHostGroups(state, snapshot.worktree, executionHostId, receivedChats)
   )
-  const mayProject = directlyOpened
-    ? (tab: RuntimeMobileSessionAgentTab): boolean =>
-        !directlyOpened.has(tab.sessionId) &&
-        (!tab.replacesSessionId || !directlyOpened.has(tab.replacesSessionId))
-    : undefined
+  const mayProject = (tab: RuntimeMobileSessionAgentTab): boolean => {
+    if (getCrossHostInlineSession(tab.sessionId)) {
+      return false
+    }
+    if (!directlyOpened) {
+      return true
+    }
+    return (
+      !directlyOpened.has(tab.sessionId) &&
+      (!tab.replacesSessionId || !directlyOpened.has(tab.replacesSessionId))
+    )
+  }
   const publishedAgentSessionIds = new Set(directlyOpened?.keys())
   // A chat this frame publishes or replaces is its to rebuild.
   const claimedAgentSessionIds = new Set(publishedAgentSessionIds)

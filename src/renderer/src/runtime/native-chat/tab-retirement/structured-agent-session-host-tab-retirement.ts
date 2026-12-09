@@ -10,6 +10,10 @@ import { closeStructuredAgentSession } from '../requests/structured-agent-sessio
 import { withLocalSessionTabCloseOwner } from '../../web-session-tabs-sync/closing/local-session-tab-close-owner'
 import { callRuntimeRpc } from '../../rpc/calls/runtime-rpc-call'
 import { toRuntimeWorktreeSelector } from '../../rpc/targets/runtime-worktree-selector'
+import {
+  getCrossHostInlineSession,
+  unregisterCrossHostInlineSession
+} from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 
 const inFlightRetirements = new Map<string, Promise<boolean>>()
 
@@ -64,11 +68,13 @@ export function retireStructuredAgentSessionTab(args: {
       return false
     }
   }
+  const inlineBinding = getCrossHostInlineSession(args.sessionId)
+  const executionWorktreeId = inlineBinding?.remoteWorktreeId ?? args.worktreeId
   // Why: main echoes the host tab id it was asked to close, never this window's tab id.
   const closeHostTab = () =>
     withLocalSessionTabCloseOwner(args.worktreeId, hostTabId, () =>
       callRuntimeRpc<unknown>(args.target, 'session.tabs.close', {
-        worktree: toRuntimeWorktreeSelector(args.worktreeId),
+        worktree: toRuntimeWorktreeSelector(executionWorktreeId),
         tabId: hostTabId,
         reason: 'user'
       })
@@ -93,9 +99,16 @@ export function retireStructuredAgentSessionTab(args: {
       return false
     }
   }
-  const promise = run().finally(() => {
-    inFlightRetirements.delete(key)
-  })
+  const promise = run()
+    .then((closed) => {
+      if (closed && inlineBinding) {
+        unregisterCrossHostInlineSession(args.sessionId)
+      }
+      return closed
+    })
+    .finally(() => {
+      inFlightRetirements.delete(key)
+    })
   inFlightRetirements.set(key, promise)
   return promise
 }

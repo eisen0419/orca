@@ -23,6 +23,7 @@ import {
   resolveStructuredSessionHostTabId,
   retireStructuredAgentSessionTab
 } from './structured-agent-session-host-tab-retirement'
+import { getCrossHostInlineSession } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 
 /** Re-reads one worktree from the host, including the version already applied, which the window's
  *  early removal left out of date. */
@@ -82,8 +83,10 @@ export function beginStructuredAgentSessionTabClose(args: {
     worktreeId: args.worktreeId,
     sessionId: args.sessionId
   })
+  const inlineBinding = getCrossHostInlineSession(args.sessionId)
+  const remoteOrLocalWorktreeId = inlineBinding?.remoteWorktreeId ?? args.worktreeId
   if (args.target.kind === 'environment') {
-    forgetDirectlyOpenedChat(args.target.environmentId, args.worktreeId, args.sessionId)
+    forgetDirectlyOpenedChat(args.target.environmentId, remoteOrLocalWorktreeId, args.sessionId)
   }
   forgetUnlistedCreatedChat(args.worktreeId, args.sessionId)
   if (args.provisional) {
@@ -123,7 +126,7 @@ export function beginStructuredAgentSessionTabClose(args: {
     if (!hostTabClosed || args.target.kind === 'environment') {
       reacceptHostSessionTabs(
         args.target,
-        args.worktreeId,
+        args.target.kind === 'environment' ? remoteOrLocalWorktreeId : args.worktreeId,
         intentOwner,
         !hostTabClosed && args.reopen
           ? { sessionId: args.sessionId, reopen: args.reopen }

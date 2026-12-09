@@ -45,6 +45,10 @@ export type AgentSessionLaunchRequest = AgentLaunchRouteArgs & {
   requestId: string
   requestedSurface?: AgentLaunchSurface
   selectedExecutionHostId?: ExecutionHostId
+  /** Backing remote worktree ID when a cross-host chat tab mounts inline inside a local worktree. */
+  remoteWorktreeId?: string
+  /** Synchronously notified once the structured session UUID is minted before creating tab layout. */
+  onSessionMinted?: (sessionId: string) => void
   resumeFrom?: StructuredAgentSessionResumeSource
   forkFrom?: StructuredAgentSessionForkSource
   onPromptDelivered?: () => void
@@ -66,6 +70,8 @@ export type AgentSessionLaunchVerdict = Pick<
   agent: TuiAgent
   worktreeId?: string
   executionHostId?: ExecutionHostId
+  remoteWorktreeId?: string
+  onSessionMinted?: (sessionId: string) => void
   prompt?: string
   promptDelivery?: NativeChatLaunchPromptDelivery
   resumeFrom?: StructuredAgentSessionResumeSource
@@ -117,6 +123,8 @@ function structuredLaunchOptions(verdict: AgentSessionLaunchVerdict): Structured
     ...(verdict.promptKeptByCaller ? { promptKeptByCaller: true as const } : {}),
     ...(verdict.draftFromScope ? { draftFromScope: verdict.draftFromScope } : {}),
     ...(verdict.executionHostId ? { executionHostId: verdict.executionHostId } : {}),
+    ...(verdict.remoteWorktreeId ? { remoteWorktreeId: verdict.remoteWorktreeId } : {}),
+    ...(verdict.onSessionMinted ? { onSessionMinted: verdict.onSessionMinted } : {}),
     ...(verdict.chatLaunchOptions !== undefined || verdict.launchOptions !== undefined
       ? { launchOptions: verdict.chatLaunchOptions ?? verdict.launchOptions }
       : {})
@@ -303,6 +311,8 @@ export function planAgentSessionLaunch(
     requestId: request.requestId,
     agent: request.agent,
     ...(executionHostId ? { executionHostId } : {}),
+    ...(request.remoteWorktreeId ? { remoteWorktreeId: request.remoteWorktreeId } : {}),
+    ...(request.onSessionMinted ? { onSessionMinted: request.onSessionMinted } : {}),
     ...(request.workspace.worktreeId ? { worktreeId: request.workspace.worktreeId } : {}),
     ...(request.prompt !== undefined ? { prompt: request.prompt } : {}),
     ...(request.promptDelivery ? { promptDelivery: request.promptDelivery } : {}),

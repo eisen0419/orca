@@ -94,6 +94,8 @@ function openAgentInNewTab(
     requestedSurface: args.requestedSurface,
     preferredSurface: args.preferredSurface,
     selectedExecutionHostId: args.selectedExecutionHostId,
+    ...(args.remoteWorktreeId ? { remoteWorktreeId: args.remoteWorktreeId } : {}),
+    ...(args.onSessionMinted ? { onSessionMinted: args.onSessionMinted } : {}),
     workspace: { kind: workspaceKindForWorktreeId(worktreeId), worktreeId },
     prompt: trimmedPrompt,
     promptDelivery: routePromptDelivery,

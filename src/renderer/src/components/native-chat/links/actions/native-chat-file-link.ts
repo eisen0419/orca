@@ -8,6 +8,7 @@ import {
   resolveExplicitFileLinkTargetPath
 } from '../../../../../../shared/file-links/explicit-file-link-target'
 import type { NativeChatFileLinkContext } from './native-chat-file-link-context'
+import { remapCrossHostMirroredFilePath } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 
 export type NativeChatResolvedFileLink = {
   absolutePath: string
@@ -75,12 +76,26 @@ export function resolveNativeChatFileLink(
     const absolutePath = resolveExplicitFileLinkTargetPath(route.pathText, base)
     return absolutePath
       ? {
-          absolutePath,
+          absolutePath: remapCrossHostMirroredFilePath(
+            absolutePath,
+            context.mirroredRemoteWorktreePath,
+            context.worktreePath
+          ),
           line: null,
           column: null,
           ...(hasDirectorySeparator(route.pathText) ? { isDirectoryHint: true as const } : {})
         }
       : null
   }
-  return resolvePathText(route.pathText, route.line, route.column, base)
+  const resolved = resolvePathText(route.pathText, route.line, route.column, base)
+  return resolved
+    ? {
+        ...resolved,
+        absolutePath: remapCrossHostMirroredFilePath(
+          resolved.absolutePath,
+          context.mirroredRemoteWorktreePath,
+          context.worktreePath
+        )
+      }
+    : null
 }

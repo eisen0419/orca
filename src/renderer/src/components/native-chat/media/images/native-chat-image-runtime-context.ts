@@ -13,6 +13,7 @@ import {
 } from '../../../../../../shared/execution-host/execution-host'
 import { isFloatingWorkspaceId } from '../../../../../../shared/workspace/identity/floating-workspace-worktree'
 import { resolveNativeChatTabDirectory } from '../../pane/routing/native-chat-tab-directory'
+import { getCrossHostInlineSessionByTabId } from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import { resolveOwner } from '@/lib/workspace/ownership/resolve-owner'
 import { useMemo } from 'react'
 import { shallow } from 'zustand/shallow'
@@ -132,6 +133,15 @@ function resolveNativeChatImageRouteContext(
 ): NativeChatImageRuntimeContext {
   if (!owner || !resolveNativeChatTabDirectory(state, tabId, owner)) {
     return null
+  }
+  const inlineBinding = getCrossHostInlineSessionByTabId(tabId)
+  if (inlineBinding && inlineBinding.localWorktreeId === owner) {
+    return {
+      target: stableTargetForRoute(inlineBinding.remoteEnvironmentId),
+      worktreeId: inlineBinding.remoteWorktreeId,
+      worktreePath: inlineBinding.remoteWorktreePath,
+      expectedExecutionHostId: 'local'
+    }
   }
   const routeResolution = isFloatingWorkspaceId(owner)
     ? FLOATING_WORKSPACE_ROUTE
