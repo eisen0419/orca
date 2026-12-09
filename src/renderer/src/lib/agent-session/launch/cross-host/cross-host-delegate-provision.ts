@@ -5,9 +5,14 @@ import type {
   CrossHostDelegateTaskInput,
   CrossHostDelegateTaskResult
 } from '../../../../../../shared/rpc-contract/cross-host/cross-host-delegate-params'
+import { encodeBase64Bytes } from '@/lib/base64-bytes'
 import { useAppStore } from '@/store/index'
 import { buildRemoteDelegateLocalScriptSource } from './cross-host-delegate-remote-script'
-import { callRemoteRuntime, type RemoteRpcCallFn } from './cross-host-stock-file-sync'
+import {
+  applyFileDeltaViaStockRemoteRpc,
+  callRemoteRuntime,
+  type RemoteRpcCallFn
+} from './cross-host-stock-file-sync'
 import { resolvePairedLocalWorktreeForRemote } from './sync-cross-host-workspace-matching'
 
 export { buildRemoteDelegateLocalScriptSource }
@@ -20,6 +25,10 @@ const provisionedSessionKeys = new Map<string, number>()
 const activeMailboxWatchers = new Map<string, ReturnType<typeof setInterval>>()
 const BRIDGE_PROVISION_TTL_MS = 60_000
 const MAILBOX_POLL_INTERVAL_MS = 1_500
+
+function utf8ToBase64(text: string): string {
+  return encodeBase64Bytes(new TextEncoder().encode(text))
+}
 
 export function resetCrossHostDelegateProvisionStateForTests(): void {
   provisionedSessionKeys.clear()
@@ -112,11 +121,19 @@ async function pollRemoteMailboxOnce(args: {
     }
   }
 
-  await args.callRemote(args.targetEnvironmentId, 'files.write', {
-    worktree: args.remoteWorktreeSelector,
-    relativePath: `.orca-cross-host/mailbox-response-${parsed.requestId}.json`,
-    content: JSON.stringify(replyBody),
-    expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
+  await applyFileDeltaViaStockRemoteRpc({
+    targetEnvironmentId: args.targetEnvironmentId,
+    remoteWorktreeSelector: args.remoteWorktreeSelector,
+    fileDelta: {
+      deletes: [],
+      writes: [
+        {
+          relativePath: `.orca-cross-host/mailbox-response-${parsed.requestId}.json`,
+          contentBase64: utf8ToBase64(JSON.stringify(replyBody))
+        }
+      ]
+    },
+    callRemote: args.callRemote
   })
 }
 
@@ -147,6 +164,7 @@ export async function provisionCrossHostDelegateBridge(args: {
   remoteWorktreeSelector: string
   localWorktreeId?: string | null
   callRemote?: RemoteRpcCallFn
+  prepareLocal?: () => Promise<CrossHostDelegatePrepareResult | null>
   force?: boolean
 }): Promise<CrossHostDelegatePrepareResult | null> {
   const callRemote = args.callRemote ?? callRemoteRuntime
@@ -156,15 +174,22 @@ export async function provisionCrossHostDelegateBridge(args: {
     return null
   }
 
-  const prepareCall = await window.api?.runtime?.call({
-    method: 'crossHostDelegate.prepare',
-    params: args.localWorktreeId ? { worktree: `id:${args.localWorktreeId}` } : {}
-  })
-  if (!prepareCall?.ok) {
+  let prepared: CrossHostDelegatePrepareResult | null = null
+  if (args.prepareLocal) {
+    prepared = await args.prepareLocal()
+  } else {
+    const prepareCall = await window.api?.runtime?.call({
+      method: 'crossHostDelegate.prepare',
+      params: args.localWorktreeId ? { worktree: `id:${args.localWorktreeId}` } : {}
+    })
+    if (prepareCall?.ok) {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: crossHostDelegate.prepare returns CrossHostDelegatePrepareResult.
+      prepared = prepareCall.result as CrossHostDelegatePrepareResult
+    }
+  }
+  if (!prepared) {
     return null
   }
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: crossHostDelegate.prepare returns CrossHostDelegatePrepareResult.
-  const prepared = prepareCall.result as CrossHostDelegatePrepareResult
 
   if (prepared.orcaWsEndpoints.length > 0) {
     await callRemote(args.targetEnvironmentId, 'crossHostPairing.syncClientEndpoint', {
@@ -189,20 +214,25 @@ export async function provisionCrossHostDelegateBridge(args: {
     2
   )}\n`
 
-  await Promise.all([
-    callRemote(args.targetEnvironmentId, 'files.write', {
-      worktree: args.remoteWorktreeSelector,
-      relativePath: CROSS_HOST_DELEGATE_CONFIG_REL_PATH,
-      content: configContent,
-      expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
-    }),
-    callRemote(args.targetEnvironmentId, 'files.write', {
-      worktree: args.remoteWorktreeSelector,
-      relativePath: CROSS_HOST_DELEGATE_SCRIPT_REL_PATH,
-      content: buildRemoteDelegateLocalScriptSource(),
-      expectedExecutionHostId: LOCAL_EXECUTION_HOST_ID
-    })
-  ])
+  // Use files.delete + files.writeBase64 so stock remote runtimes mkdir(.orca-cross-host) recursively.
+  await applyFileDeltaViaStockRemoteRpc({
+    targetEnvironmentId: args.targetEnvironmentId,
+    remoteWorktreeSelector: args.remoteWorktreeSelector,
+    fileDelta: {
+      deletes: [],
+      writes: [
+        {
+          relativePath: CROSS_HOST_DELEGATE_CONFIG_REL_PATH,
+          contentBase64: utf8ToBase64(configContent)
+        },
+        {
+          relativePath: CROSS_HOST_DELEGATE_SCRIPT_REL_PATH,
+          contentBase64: utf8ToBase64(buildRemoteDelegateLocalScriptSource())
+        }
+      ]
+    },
+    callRemote
+  })
 
   provisionedSessionKeys.set(cacheKey, Date.now())
   ensureRemoteMailboxWatcher({
