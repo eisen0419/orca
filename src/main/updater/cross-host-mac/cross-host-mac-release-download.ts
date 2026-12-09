@@ -5,7 +5,7 @@ import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync } from 'n
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseYaml } from 'yaml'
-import { CrossHostMacBuildError } from './cross-host-mac-updater-config'
+import { CrossHostMacBuildError, withNoAsar } from './cross-host-mac-updater-config'
 
 const execFileAsync = promisify(execFile)
 
@@ -171,7 +171,7 @@ export async function downloadAndExtractOfficialMacApp({
     )
   }
   const extractedAppPath = join(extractDir, appName)
-  if (!existsSync(join(extractedAppPath, 'Contents', 'Resources', 'app.asar'))) {
+  if (!withNoAsar(() => existsSync(join(extractedAppPath, 'Contents', 'Resources', 'app.asar')))) {
     throw new CrossHostMacBuildError(
       'download-failed',
       'Official .app bundle is missing Contents/Resources/app.asar'

@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { CrossHostMacBuildError } from './cross-host-mac-updater-config'
+import { CrossHostMacBuildError, withNoAsar } from './cross-host-mac-updater-config'
 
 const execFileAsync = promisify(execFile)
 
@@ -127,28 +127,30 @@ function collectMachOFilesInResources(dir: string, acc: string[] = []): string[]
 }
 
 export function computeElectronAsarHeaderSha256(asarPath: string): string {
-  const fd = openSync(asarPath, 'r')
-  try {
-    const lead = Buffer.alloc(16)
-    if (readSync(fd, lead, 0, 16, 0) !== 16) {
-      throw new Error('Truncated ASAR header lead')
+  return withNoAsar(() => {
+    const fd = openSync(asarPath, 'r')
+    try {
+      const lead = Buffer.alloc(16)
+      if (readSync(fd, lead, 0, 16, 0) !== 16) {
+        throw new Error('Truncated ASAR header lead')
+      }
+      const headerStringSize = lead.readUInt32LE(12)
+      const headerBuf = Buffer.alloc(headerStringSize)
+      if (readSync(fd, headerBuf, 0, headerStringSize, 16) !== headerStringSize) {
+        throw new Error('Truncated ASAR header JSON payload')
+      }
+      return createHash('sha256').update(headerBuf).digest('hex')
+    } finally {
+      closeSync(fd)
     }
-    const headerStringSize = lead.readUInt32LE(12)
-    const headerBuf = Buffer.alloc(headerStringSize)
-    if (readSync(fd, headerBuf, 0, headerStringSize, 16) !== headerStringSize) {
-      throw new Error('Truncated ASAR header JSON payload')
-    }
-    return createHash('sha256').update(headerBuf).digest('hex')
-  } finally {
-    closeSync(fd)
-  }
+  })
 }
 
 export async function updateAsarIntegrityAndSignMacBundle(appBundlePath: string): Promise<void> {
   const asarPath = join(appBundlePath, 'Contents', 'Resources', 'app.asar')
   const infoPlistPath = join(appBundlePath, 'Contents', 'Info.plist')
 
-  if (existsSync(infoPlistPath) && existsSync(asarPath)) {
+  if (withNoAsar(() => existsSync(infoPlistPath) && existsSync(asarPath))) {
     const headerSha256 = computeElectronAsarHeaderSha256(asarPath)
     await execFileAsync(
       '/usr/libexec/PlistBuddy',
@@ -233,11 +235,9 @@ export async function updateAsarIntegrityAndSignMacBundle(appBundlePath: string)
     rmSync(tempEntDir, { recursive: true, force: true })
   }
 
-  await execFileAsync(
-    '/usr/bin/codesign',
-    ['--verify', '--deep', '--strict', appBundlePath],
-    { timeout: 60_000 }
-  ).catch((error: unknown) => {
+  await execFileAsync('/usr/bin/codesign', ['--verify', '--deep', '--strict', appBundlePath], {
+    timeout: 60_000
+  }).catch((error: unknown) => {
     throw new CrossHostMacBuildError(
       'codesign-failed',
       `签名完整性校验未通过: ${error instanceof Error ? error.message : String(error)}`

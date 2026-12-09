@@ -45,7 +45,8 @@ import { isMachOMagic, parsePreferredCodesignIdentity } from './cross-host-mac-c
 import { selectMacZipAssetFromManifest } from './cross-host-mac-release-download'
 import {
   CrossHostMacBuildError,
-  resolveInstalledMacAppBundlePath
+  resolveInstalledMacAppBundlePath,
+  withNoAsar
 } from './cross-host-mac-updater-config'
 import { crossHostMacUpdaterCoordinator } from './cross-host-mac-updater-coordinator'
 
@@ -98,6 +99,28 @@ describe('cross-host-mac updater pipeline', () => {
       )
     ).toBe('/Users/test/dist/Orca-CrossHost.app')
     expect(resolveInstalledMacAppBundlePath('/usr/local/bin/node')).toBeNull()
+  })
+
+  it('temporarily sets process.noAsar = true inside withNoAsar and restores prior state even on throw', () => {
+    Reflect.deleteProperty(process, 'noAsar')
+    let duringCall: boolean | undefined
+    const out = withNoAsar(() => {
+      duringCall = process.noAsar
+      return 42
+    })
+    expect(out).toBe(42)
+    expect(duringCall).toBe(true)
+    expect(process.noAsar).toBeUndefined()
+
+    process.noAsar = false
+    expect(() =>
+      withNoAsar(() => {
+        expect(process.noAsar).toBe(true)
+        throw new Error('boom')
+      })
+    ).toThrow('boom')
+    expect(process.noAsar).toBe(false)
+    Reflect.deleteProperty(process, 'noAsar')
   })
 
   it('prefers real Apple Development or Developer ID identity over ad-hoc signing and detects Mach-O headers', () => {
@@ -176,9 +199,7 @@ describe('cross-host-mac updater pipeline', () => {
 
     finishBuild!()
     await vi.waitFor(() => {
-      expect(statuses).toEqual([
-        { state: 'downloaded', version: '1.4.300', installOnQuit: true }
-      ])
+      expect(statuses).toEqual([{ state: 'downloaded', version: '1.4.300', installOnQuit: true }])
     })
     expect(readyVersions).toEqual(['1.4.300'])
     expect(crossHostMacUpdaterCoordinator.hasInFlightSynthesis()).toBe(false)

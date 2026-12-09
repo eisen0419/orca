@@ -13,7 +13,8 @@ import { downloadAndExtractOfficialMacApp } from './cross-host-mac-release-downl
 import {
   CrossHostMacBuildError,
   isCrossHostCustomMacUpdaterActive,
-  resolveCrossHostMacUpdaterConfig
+  resolveCrossHostMacUpdaterConfig,
+  withNoAsar
 } from './cross-host-mac-updater-config'
 
 type SendStatusFn = (status: UpdateStatus, options?: { force?: boolean }) => void
@@ -137,13 +138,7 @@ class CrossHostMacUpdaterCoordinator {
     })
   }
 
-  armInstallAndScheduleQuit({
-    version,
-    relaunch
-  }: {
-    version: string
-    relaunch: boolean
-  }): void {
+  armInstallAndScheduleQuit({ version, relaunch }: { version: string; relaunch: boolean }): void {
     this.armedQuitSwapVersion = version
     spawnDetachedCrossHostMacSwap({
       pid: process.pid,
@@ -214,7 +209,7 @@ class CrossHostMacUpdaterCoordinator {
     void runWithLaunchPath(async () => {
       const config = resolveCrossHostMacUpdaterConfig()
       const versionWorkDir = join(config.stagingRootDir, `.work-${version}`)
-      rmSync(versionWorkDir, { recursive: true, force: true })
+      withNoAsar(() => rmSync(versionWorkDir, { recursive: true, force: true }))
       mkdirSync(versionWorkDir, { recursive: true })
 
       try {
@@ -237,7 +232,7 @@ class CrossHostMacUpdaterCoordinator {
           onProgress: reportProgress
         })
 
-        rmSync(versionWorkDir, { recursive: true, force: true })
+        withNoAsar(() => rmSync(versionWorkDir, { recursive: true, force: true }))
         if (this.activeJob !== job) {
           return
         }
@@ -246,7 +241,7 @@ class CrossHostMacUpdaterCoordinator {
         job.markReady(version)
         job.sendStatus({ state: 'downloaded', version, installOnQuit: true }, { force: true })
       } catch (error) {
-        rmSync(versionWorkDir, { recursive: true, force: true })
+        withNoAsar(() => rmSync(versionWorkDir, { recursive: true, force: true }))
         if (this.activeJob !== job) {
           return
         }

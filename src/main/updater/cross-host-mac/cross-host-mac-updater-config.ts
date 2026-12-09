@@ -82,3 +82,21 @@ export function resolveInstalledMacAppBundlePath(execPath = process.execPath): s
   }
   return normalized.slice(0, markerIndex + 4)
 }
+
+/**
+ * Temporarily disables Electron's virtual `.asar` `node:fs` wrapper so raw archive files
+ * (`app.asar`) can be inspected, opened, moved, or deleted as regular files on disk.
+ */
+export function withNoAsar<T>(operation: () => T): T {
+  const previous = process.noAsar
+  process.noAsar = true
+  try {
+    return operation()
+  } finally {
+    if (previous === undefined) {
+      Reflect.deleteProperty(process, 'noAsar')
+    } else {
+      process.noAsar = previous
+    }
+  }
+}

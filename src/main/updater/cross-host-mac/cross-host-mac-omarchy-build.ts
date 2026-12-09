@@ -1,9 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   CrossHostMacBuildError,
+  withNoAsar,
   type CrossHostMacUpdaterConfig
 } from './cross-host-mac-updater-config'
 import { updateAsarIntegrityAndSignMacBundle } from './cross-host-mac-codesign'
@@ -130,28 +131,41 @@ async function runOmarchyBuildOverSsh({
     )
     let remoteResourcesDir = ''
     let tailLog = ''
-    const appendLog = (chunk: Buffer): void => {
+    let lineBuffer = ''
+    const processLine = (rawLine: string): void => {
+      const trimmed = rawLine.trim()
+      if (trimmed.startsWith('PROGRESS:')) {
+        const pct = Number(trimmed.slice('PROGRESS:'.length))
+        if (Number.isFinite(pct)) {
+          onProgress?.(pct)
+        }
+      } else if (trimmed.startsWith('REMOTE_RESOURCES:')) {
+        remoteResourcesDir = trimmed.slice('REMOTE_RESOURCES:'.length).trim()
+      }
+    }
+    const appendLog = (chunk: Buffer, stream: 'stdout' | 'stderr'): void => {
       const text = chunk.toString('utf8')
       tailLog = (tailLog + text).slice(-4_000)
-      for (const line of text.split('\n')) {
-        const trimmed = line.trim()
-        if (trimmed.startsWith('PROGRESS:')) {
-          const pct = Number(trimmed.slice('PROGRESS:'.length))
-          if (Number.isFinite(pct)) {
-            onProgress?.(pct)
-          }
-        } else if (trimmed.startsWith('REMOTE_RESOURCES:')) {
-          remoteResourcesDir = trimmed.slice('REMOTE_RESOURCES:'.length).trim()
+      if (stream === 'stdout') {
+        lineBuffer += text
+        const lines = lineBuffer.split('\n')
+        lineBuffer = lines.pop() ?? ''
+        for (const line of lines) {
+          processLine(line)
         }
       }
     }
 
-    child.stdout.on('data', appendLog)
-    child.stderr.on('data', appendLog)
+    child.stdout.on('data', (chunk: Buffer) => appendLog(chunk, 'stdout'))
+    child.stderr.on('data', (chunk: Buffer) => appendLog(chunk, 'stderr'))
     child.on('error', (error) => {
       reject(new CrossHostMacBuildError('omarchy-unreachable', error.message))
     })
     child.on('close', (code) => {
+      if (lineBuffer.trim()) {
+        processLine(lineBuffer)
+        lineBuffer = ''
+      }
       if (code === PATCH_CONFLICT_EXIT_CODE) {
         reject(
           new CrossHostMacBuildError(
@@ -228,25 +242,32 @@ export async function synthesizeAndStageCrossHostMacBundle({
   onProgress?.(94)
 
   const appResourcesDir = join(extractedAppPath, 'Contents', 'Resources')
-  rmSync(join(appResourcesDir, 'app.asar'), { force: true })
-  rmSync(join(appResourcesDir, 'app.asar.unpacked'), { recursive: true, force: true })
-  cpSync(join(syncedResourcesDir, 'app.asar'), join(appResourcesDir, 'app.asar'))
-  if (existsSync(join(syncedResourcesDir, 'app.asar.unpacked'))) {
-    cpSync(
-      join(syncedResourcesDir, 'app.asar.unpacked'),
-      join(appResourcesDir, 'app.asar.unpacked'),
-      { recursive: true, verbatimSymlinks: true }
+  const dstAsar = join(appResourcesDir, 'app.asar')
+  const srcAsar = join(syncedResourcesDir, 'app.asar')
+  await execFileAsync('/bin/rm', ['-f', dstAsar], { timeout: 15_000 })
+  await execFileAsync('/bin/cp', ['-c', srcAsar, dstAsar], { timeout: 30_000 }).catch(() =>
+    execFileAsync('/bin/cp', [srcAsar, dstAsar], { timeout: 30_000 })
+  )
+
+  const srcUnpacked = join(syncedResourcesDir, 'app.asar.unpacked')
+  const dstUnpacked = join(appResourcesDir, 'app.asar.unpacked')
+  if (withNoAsar(() => existsSync(srcUnpacked))) {
+    withNoAsar(() => mkdirSync(dstUnpacked, { recursive: true }))
+    await execFileAsync(
+      '/usr/bin/rsync',
+      ['-a', '--delete', '--exclude', 'node_modules', `${srcUnpacked}/`, `${dstUnpacked}/`],
+      { timeout: 60_000 }
     )
   }
-  rmSync(syncedResourcesDir, { recursive: true, force: true })
+  await execFileAsync('/bin/rm', ['-rf', syncedResourcesDir], { timeout: 30_000 })
   await updateAsarIntegrityAndSignMacBundle(extractedAppPath)
   onProgress?.(98)
 
   const finalVersionDir = join(config.stagingRootDir, version)
   mkdirSync(finalVersionDir, { recursive: true })
   const stagedAppPath = join(finalVersionDir, 'Orca.app')
-  rmSync(stagedAppPath, { recursive: true, force: true })
-  renameSync(extractedAppPath, stagedAppPath)
+  await execFileAsync('/bin/rm', ['-rf', stagedAppPath], { timeout: 30_000 })
+  withNoAsar(() => renameSync(extractedAppPath, stagedAppPath))
   writeFileSync(
     join(finalVersionDir, 'ready.json'),
     `${JSON.stringify({ version, stagedAppPath, verifiedAt: Date.now() }, null, 2)}\n`,

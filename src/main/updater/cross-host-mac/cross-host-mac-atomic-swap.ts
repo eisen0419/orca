@@ -4,7 +4,8 @@ import { basename, dirname, join } from 'node:path'
 import {
   CrossHostMacBuildError,
   resolveCrossHostMacUpdaterConfig,
-  resolveInstalledMacAppBundlePath
+  resolveInstalledMacAppBundlePath,
+  withNoAsar
 } from './cross-host-mac-updater-config'
 
 type ReadyStagedRecord = {
@@ -35,10 +36,8 @@ export function readReadyCrossHostMacBuild(
       return null
     }
     const stagedAppPath =
-      typeof parsed.stagedAppPath === 'string'
-        ? parsed.stagedAppPath
-        : join(versionDir, 'Orca.app')
-    if (!existsSync(join(stagedAppPath, 'Contents', 'Resources', 'app.asar'))) {
+      typeof parsed.stagedAppPath === 'string' ? parsed.stagedAppPath : join(versionDir, 'Orca.app')
+    if (!withNoAsar(() => existsSync(join(stagedAppPath, 'Contents', 'Resources', 'app.asar')))) {
       return null
     }
     return {
