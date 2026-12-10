@@ -251,7 +251,13 @@ describe('cross-host remote browser resolution auto-adaptation, left-click popup
     expect(firstPass).toEqual([])
 
     // Deliberately created + tab registered via noteKnownCrossHostRemotePageId must not be double-adopted,
-    // while an unsolicited target=_blank popup ('remote-popup-ctrl') MUST be adopted right into wt-local!
+    // while an unsolicited target=_blank popup ('remote-popup-ctrl') MUST be adopted right into wt-local
+    // even when paired-runtime background layout sync already mirrored its handle under remoteTabPageId!
+    useAppStore.getState().setRemoteBrowserPageHandle('remote-popup-ctrl', {
+      environmentId: 'env-us',
+      remotePageId: 'remote-popup-ctrl',
+      browserProfileId: 'default'
+    })
     noteKnownCrossHostRemotePageId('env-us', 'wt-remote-mirror', 'remote-manual-plus')
     remoteTabs = [
       ...remoteTabs,

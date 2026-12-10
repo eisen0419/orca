@@ -104,7 +104,11 @@ export async function ensureCrossHostRemotePopupBaseline(
   }
   const entry = getOrCreateTracker(environmentId, remoteWorktreeId)
   for (const handle of Object.values(useAppStore.getState().remoteBrowserPageHandlesByPageId)) {
-    if (handle.environmentId === environmentId && handle.remotePageId) {
+    if (
+      handle.environmentId === environmentId &&
+      handle.remoteWorktreeId === remoteWorktreeId &&
+      handle.remotePageId
+    ) {
       entry.knownRemotePageIds.add(handle.remotePageId)
     }
   }
@@ -206,11 +210,18 @@ export async function adoptNewCrossHostRemotePopupTabs(args: {
       }
       entry.knownRemotePageIds.add(remoteTabPageId)
       const state = useAppStore.getState()
-      const alreadyBound = Object.values(state.remoteBrowserPageHandlesByPageId).some(
-        (handle) =>
-          handle.environmentId === runtimeEnvironmentId && handle.remotePageId === remoteTabPageId
+      const localBrowserWorkspaces = state.browserTabsByWorktree[localWorktreeId] ?? []
+      const alreadyBoundInLocalWorktree = localBrowserWorkspaces.some((ws) =>
+        (state.browserPagesByWorkspace[ws.id] ?? []).some((page) => {
+          const handle = state.remoteBrowserPageHandlesByPageId[page.id]
+          return (
+            (handle?.environmentId === runtimeEnvironmentId &&
+              handle.remotePageId === remoteTabPageId) ||
+            page.remoteBrowserPageId === remoteTabPageId
+          )
+        })
       )
-      if (alreadyBound) {
+      if (alreadyBoundInLocalWorktree) {
         continue
       }
       const localTabs = state.unifiedTabsByWorktree[localWorktreeId] ?? []
