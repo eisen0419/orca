@@ -104,7 +104,6 @@ export function RemoteBrowserPagePane({
     runtimeEnvironmentId,
     BROWSER_TAB_HISTORY_STATE_RUNTIME_CAPABILITY
   )
-  const history = historyStateKnown ? browserTab : { canGoBack: true, canGoForward: true }
 
   const { inputQueue, enqueueRemoteInput, clearPendingRemoteInput, resetRemoteInputQueue } =
     useRemoteBrowserPageInputQueue()
@@ -251,7 +250,7 @@ export function RemoteBrowserPagePane({
       remotePageId,
       inputQueue
     })
-  const onAfterPointerRelease = useCrossHostRemotePopupSync({
+  const { history, onAfterPointerRelease } = useCrossHostRemotePopupSync({
     browserTabId: browserTab.id,
     localWorktreeId: worktreeId,
     sourceWorkspaceId: workspaceId,
@@ -260,7 +259,9 @@ export function RemoteBrowserPagePane({
     runtimeWorktree,
     remotePageId,
     stagedPage,
-    isActive
+    isActive,
+    historyStateKnown,
+    browserTab
   })
   const input = useRemoteBrowserPageInput({
     ...remotePageTarget,

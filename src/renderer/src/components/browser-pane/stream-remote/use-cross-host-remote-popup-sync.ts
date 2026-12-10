@@ -22,6 +22,18 @@ export {
   type RemoteTabSwitcher
 }
 
+export function resolveRemoteBrowserPaneHistory(
+  historyStateKnown: boolean,
+  browserTab: { canGoBack: boolean; canGoForward: boolean },
+  remoteWorktreeId: string | null | undefined,
+  localWorktreeId: string
+): { canGoBack: boolean; canGoForward: boolean } {
+  if (!historyStateKnown || (remoteWorktreeId && remoteWorktreeId !== localWorktreeId)) {
+    return { canGoBack: true, canGoForward: true }
+  }
+  return browserTab
+}
+
 export function useCrossHostRemotePopupSync(args: {
   browserTabId: string
   localWorktreeId: string
@@ -32,7 +44,12 @@ export function useCrossHostRemotePopupSync(args: {
   remotePageId: string | null
   stagedPage: boolean
   isActive: boolean
-}): (button: 'left' | 'middle' | 'right') => void {
+  historyStateKnown: boolean
+  browserTab: { canGoBack: boolean; canGoForward: boolean }
+}): {
+  history: { canGoBack: boolean; canGoForward: boolean }
+  onAfterPointerRelease: (button: 'left' | 'middle' | 'right') => void
+} {
   const {
     browserTabId,
     localWorktreeId,
@@ -42,7 +59,9 @@ export function useCrossHostRemotePopupSync(args: {
     runtimeWorktree,
     remotePageId,
     stagedPage,
-    isActive
+    isActive,
+    historyStateKnown,
+    browserTab
   } = args
   const timersRef = useRef<number[]>([])
 
@@ -169,5 +188,13 @@ export function useCrossHostRemotePopupSync(args: {
     stagedPage
   ])
 
-  return onAfterPointerRelease
+  return {
+    history: resolveRemoteBrowserPaneHistory(
+      historyStateKnown,
+      browserTab,
+      remoteWorktreeId,
+      localWorktreeId
+    ),
+    onAfterPointerRelease
+  }
 }

@@ -8,7 +8,8 @@ import {
   adoptNewCrossHostRemotePopupTabs,
   ensureCrossHostRemotePopupBaseline,
   noteKnownCrossHostRemotePageId,
-  resetCrossHostRemotePopupSyncForTests
+  resetCrossHostRemotePopupSyncForTests,
+  resolveRemoteBrowserPaneHistory
 } from './use-cross-host-remote-popup-sync'
 import { runRemoteBrowserNavigationCommand } from './remote-browser-page-navigation-command'
 import { createHarness } from './remote-browser-stream-lifecycle-test-harness'
@@ -390,5 +391,22 @@ describe('cross-host remote browser resolution auto-adaptation, left-click popup
 
     expect(result).toEqual({ status: 'sent' })
     expect(sendStructuredMock).toHaveBeenCalledTimes(1)
+    // Pure remote workspace tabs honor mirrored historyStateKnown; inline cross-host tabs in local worktrees keep arrows enabled.
+    expect(
+      resolveRemoteBrowserPaneHistory(
+        true,
+        { canGoBack: false, canGoForward: false },
+        'wt-remote-mirror',
+        'wt-local'
+      )
+    ).toEqual({ canGoBack: true, canGoForward: true })
+    expect(
+      resolveRemoteBrowserPaneHistory(
+        true,
+        { canGoBack: false, canGoForward: false },
+        undefined,
+        'wt-remote-mirror'
+      )
+    ).toEqual({ canGoBack: false, canGoForward: false })
   })
 })
