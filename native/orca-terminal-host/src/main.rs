@@ -1,3 +1,4 @@
+// CI fixture for the disposable macOS runner.
 mod process_inspect;
 mod pty_session;
 mod server;

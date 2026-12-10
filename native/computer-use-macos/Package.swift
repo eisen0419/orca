@@ -1,4 +1,5 @@
 // swift-tools-version: 6.0
+// CI fixture for the disposable macOS runner.
 
 import PackageDescription
 
