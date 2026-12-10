@@ -36,7 +36,10 @@ jobs:
   # grants. Keep the real native build/owner-loss checks on every matching trigger instead.
   mac-native-owner-smoke:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
-    runs-on: macos-15
+    runs-on: >-
+      ${{ github.repository == 'eisen0419/orca' && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          'jp01' || 'macos-15' }}
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
     timeout-minutes: 180
@@ -49,7 +52,14 @@ jobs:
       - uses: ./.github/actions/install-node-dependencies
         with:
           native-runtime: electron
+          cache-pnpm-store: ${{ runner.environment == 'github-hosted' }}
+          cache-pnpm-verification: ${{ runner.environment == 'github-hosted' }}
+          persist-native-cache: ${{ runner.environment == 'github-hosted' }}
       - name: Authenticated helper owner-loss smoke
         run: pnpm bench:macos-computer-helper-owner-loss --expect reaped --trials 1
       - name: Swift tests and signed universal helper verification
-        run: pnpm verify:computer-native
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm verify:computer-native 2>&1 | tee "$RUNNER_TEMP/computer-native.log"
+          grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/computer-native.log"
