@@ -46,9 +46,10 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: >-
       ${{ matrix.os == 'macos-15' && github.repository == 'eisen0419/orca' &&
-          github.ref == 'refs/heads/main' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-          'jp01' || matrix.os }}
+          ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name &&
+            github.event.pull_request.head.repo.full_name != github.repository) ||
+           (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) &&
+          format('jp01-vm-{0}-{1}-rust', github.run_id, github.run_attempt) || matrix.os }}
     steps:
       - uses: actions/checkout@v6
         with:

@@ -37,9 +37,11 @@ jobs:
   mac-native-owner-smoke:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: >-
-      ${{ github.repository == 'eisen0419/orca' && github.ref == 'refs/heads/main' &&
-          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-          'jp01' || 'macos-15' }}
+      ${{ github.repository == 'eisen0419/orca' &&
+          ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name &&
+            github.event.pull_request.head.repo.full_name != github.repository) ||
+           (github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) &&
+          format('jp01-vm-{0}-{1}-native', github.run_id, github.run_attempt) || 'macos-15' }}
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
     timeout-minutes: 180
