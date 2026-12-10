@@ -273,15 +273,23 @@ describe('cross-host remote browser resolution auto-adaptation, left-click popup
       }
     ]
 
+    const switchRemoteTab = vi.fn(async () => undefined)
     const adopted = await adoptNewCrossHostRemotePopupTabs({
       localWorktreeId: 'wt-local',
       sourceWorkspaceId: sourceWs.id,
       runtimeEnvironmentId: 'env-us',
       remoteWorktreeId: 'wt-remote-mirror',
       runtimeWorktree: 'id:wt-remote-mirror',
-      fetchTabList
+      sourceRemotePageId: 'remote-page-main',
+      fetchTabList,
+      switchRemoteTab
     })
     expect(adopted).toHaveLength(1)
+    expect(switchRemoteTab).toHaveBeenCalledWith(
+      'env-us',
+      'id:wt-remote-mirror',
+      'remote-popup-ctrl'
+    )
     const adoptedLocalPageId = adopted[0]!
     expect(useAppStore.getState().remoteBrowserPageHandlesByPageId[adoptedLocalPageId]).toEqual({
       environmentId: 'env-us',

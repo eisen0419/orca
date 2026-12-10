@@ -252,6 +252,7 @@ export function RemoteBrowserPagePane({
       inputQueue
     })
   const onAfterPointerRelease = useCrossHostRemotePopupSync({
+    browserTabId: browserTab.id,
     localWorktreeId: worktreeId,
     sourceWorkspaceId: workspaceId,
     runtimeEnvironmentId,
