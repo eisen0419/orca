@@ -21,6 +21,10 @@ import type {
 import type { TabBarCreateMenuController } from './tab-bar-create-menu-contract'
 import type { TabBarCreateMenuShell } from './use-tab-bar-create-menu-shell'
 import { usePluginNewFileMenuOptions } from './use-plugin-new-file-menu-options'
+import {
+  openCrossHostRemoteBrowserTabInLocalWorkspace,
+  usePairedRemoteBrowserHosts
+} from '@/lib/browser/workspace/cross-host-remote-browser-tab'
 
 export function useTabBarCreateMenuController({
   worktreeId,
@@ -128,12 +132,14 @@ export function useTabBarCreateMenuController({
     windowsTerminalCapabilities.gitBashAvailable,
     windowsTerminalCapabilities.wslAvailable
   ])
+  const pairedBrowserHosts = usePairedRemoteBrowserHosts(worktreeId)
   const baseCreateMenuOptions = useMemo(
     () =>
       buildTabCreateMenuOptions({
         terminalOnly,
         windowsShellEntries,
         hasNewBrowser: !terminalOnly && managedBrowserCreationEnabled,
+        pairedBrowserHosts,
         hasNewMarkdown: !terminalOnly && Boolean(onNewFileTab),
         hasOpenMarkdown: !terminalOnly && Boolean(onOpenFileTab),
         hasSimulator:
@@ -150,6 +156,7 @@ export function useTabBarCreateMenuController({
       onNewFileTab,
       onNewSimulatorTab,
       onOpenFileTab,
+      pairedBrowserHosts,
       terminalOnly,
       windowsShellEntries,
       workspaceHasSimulatorTab
@@ -180,6 +187,16 @@ export function useTabBarCreateMenuController({
         break
       case 'new-browser':
         onNewBrowserTab()
+        break
+      case 'new-remote-browser':
+        if (option.remoteEnvironmentId) {
+          void openCrossHostRemoteBrowserTabInLocalWorkspace({
+            localWorktreeId: worktreeId,
+            remoteEnvironmentId: option.remoteEnvironmentId,
+            remoteEnvironmentName: option.remoteEnvironmentName,
+            targetGroupId: resolvedGroupId
+          })
+        }
         break
       case 'new-markdown':
         onNewFileTab?.()

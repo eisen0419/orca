@@ -133,7 +133,7 @@ export function EntryActionRow({
       disabled={launchDisabled}
       className={cn(
         // Why min-w-0: a long agent setup must truncate so the row's › stays inside the menu.
-        'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-[7px] px-1 text-left text-[11px] leading-5 font-normal outline-none disabled:cursor-not-allowed',
+        'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-[7px] px-1 text-left text-[11px] leading-5 font-normal outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed',
         // The launch-row trigger already dims a disabled setup row.
         !(setupEntry && rowDisabled) && 'disabled:opacity-50',
         setupEntry
@@ -281,7 +281,7 @@ function getActionPresentation(
 } {
   if (option.kind === 'menu') {
     const icon =
-      option.option.kind === 'new-browser' ? (
+      option.option.kind === 'new-browser' || option.option.kind === 'new-remote-browser' ? (
         <Globe className="size-3.5 shrink-0" aria-hidden="true" />
       ) : option.option.kind === 'new-markdown' ? (
         <FilePlus className="size-3.5 shrink-0" aria-hidden="true" />

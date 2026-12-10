@@ -7,6 +7,7 @@ import { isClipboardTextByteLengthOverLimit } from '../../../../../shared/clipbo
 export type TabCreateMenuOptionKind =
   | 'go-to-simulator'
   | 'new-browser'
+  | 'new-remote-browser'
   | 'new-markdown'
   | 'new-simulator'
   | 'new-terminal'
@@ -32,6 +33,8 @@ export type TabCreateMenuOption = {
   label: string
   shell?: BuiltInWindowsTerminalShell
   pluginNewFile?: TabCreateMenuPluginNewFile
+  remoteEnvironmentId?: string
+  remoteEnvironmentName?: string
 }
 
 export type TabCreateMenuOptionsContext = {
@@ -42,6 +45,7 @@ export type TabCreateMenuOptionsContext = {
   simulatorIsGoTo: boolean
   terminalOnly: boolean
   windowsShellEntries?: readonly { label: string; shell: BuiltInWindowsTerminalShell }[]
+  pairedBrowserHosts?: readonly { id: string; name: string }[]
 }
 
 export const TAB_CREATE_MENU_QUERY_MAX_BYTES = 2 * 1024
@@ -115,18 +119,32 @@ export function buildTabCreateMenuOptions(
   }
 
   if (context.hasNewBrowser) {
-    const label = t('auto.components.tab.bar.TabBar.4833fb2cbe', 'New Browser Tab')
+    const baseLabel = t('auto.components.tab.bar.TabBar.4833fb2cbe', 'New Browser Tab')
+    const baseKeywords = [
+      t('auto.components.tab.bar.tab.create.menu.options.4f2a91e15b', 'browser'),
+      t('auto.components.tab.bar.tab.create.menu.options.6d0e6a4b7a', 'new browser'),
+      t('auto.components.tab.bar.tab.create.menu.options.c87ad57785', 'browser tab'),
+      t('auto.components.tab.bar.tab.create.menu.options.cce7ef1d2c', 'web')
+    ]
+    const hasPairedHosts = Boolean(
+      context.pairedBrowserHosts && context.pairedBrowserHosts.length > 0
+    )
     options.push({
       id: 'new-browser',
       kind: 'new-browser',
-      label,
-      keywords: [
-        t('auto.components.tab.bar.tab.create.menu.options.4f2a91e15b', 'browser'),
-        t('auto.components.tab.bar.tab.create.menu.options.6d0e6a4b7a', 'new browser'),
-        t('auto.components.tab.bar.tab.create.menu.options.c87ad57785', 'browser tab'),
-        t('auto.components.tab.bar.tab.create.menu.options.cce7ef1d2c', 'web')
-      ]
+      label: hasPairedHosts ? `${baseLabel}（本地）` : baseLabel,
+      keywords: hasPairedHosts ? [...baseKeywords, 'local', '本地'] : baseKeywords
     })
+    for (const host of context.pairedBrowserHosts ?? []) {
+      options.push({
+        id: `new-remote-browser:${host.id}`,
+        kind: 'new-remote-browser',
+        label: `${baseLabel} · ${host.name}`,
+        remoteEnvironmentId: host.id,
+        remoteEnvironmentName: host.name,
+        keywords: [...baseKeywords, host.name, 'remote', '远程']
+      })
+    }
   }
 
   if (context.hasNewMarkdown) {

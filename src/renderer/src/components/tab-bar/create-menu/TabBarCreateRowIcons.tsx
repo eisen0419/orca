@@ -1,4 +1,5 @@
 import React from 'react'
+import { ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { ShortcutKeyCombo } from '@/components/ui/ShortcutKeyCombo'
 import { formatShortcutKeyComboDetails } from '@/lib/keyboard/useShortcutLabel'
@@ -18,6 +19,7 @@ export const CREATE_ROW_HIGHLIGHT_CLASS = 'bg-black/8 text-foreground dark:bg-wh
 export function TabBarCreateRowIcons({
   items,
   highlightedIndex,
+  expandedItemId,
   tooltipIndex,
   overflow,
   scrollerRef,
@@ -29,6 +31,7 @@ export function TabBarCreateRowIcons({
 }: {
   items: readonly TabBarCreateRowItem[]
   highlightedIndex: number | null
+  expandedItemId?: string | null
   tooltipIndex: number | null
   overflow: CreateRowScroller['overflow']
   scrollerRef: CreateRowScroller['scrollerRef']
@@ -60,20 +63,24 @@ export function TabBarCreateRowIcons({
       >
         {items.map((item, index) => {
           const highlighted = index === highlightedIndex
+          const hasChoices = Boolean(item.choices && item.choices.length > 0)
+          const expanded = hasChoices && expandedItemId === item.id
           const [shortcut] = item.actionId
             ? formatShortcutKeyComboDetails(item.actionId, keybindings)
             : []
           return (
-            <Tooltip key={item.id} open={index === tooltipIndex}>
+            <Tooltip key={item.id} open={!expanded && index === tooltipIndex}>
               <TooltipTrigger asChild>
                 <button
                   type="button"
                   tabIndex={-1}
                   aria-label={item.label}
+                  aria-expanded={hasChoices ? expanded : undefined}
                   data-create-row-item={item.id}
                   className={cn(
-                    'flex h-7 w-9 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground outline-hidden',
-                    highlighted && CREATE_ROW_HIGHLIGHT_CLASS
+                    'flex h-7 shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-[7px] text-muted-foreground outline-hidden',
+                    hasChoices ? 'w-10 px-1.5' : 'w-9',
+                    (highlighted || expanded) && CREATE_ROW_HIGHLIGHT_CLASS
                   )}
                   // Why move, not enter: scrolling slides icons under a resting cursor without a real hover.
                   onPointerMove={(event) => onHover(index, isPressedPointer(event))}
@@ -82,6 +89,14 @@ export function TabBarCreateRowIcons({
                   onClick={() => onRun(item)}
                 >
                   {item.icon}
+                  {hasChoices ? (
+                    <ChevronDown
+                      className={cn(
+                        'size-2.5 opacity-75 transition-transform',
+                        expanded && 'rotate-180'
+                      )}
+                    />
+                  ) : null}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={6} onEscapeKeyDown={onEscape}>

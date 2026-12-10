@@ -1,4 +1,5 @@
 import { createBrowserLinkHostMatcher } from '../navigation/browser-link-owner'
+import { openInlineRemoteOwnedLinkInLocalWorkspace } from './cross-host-remote-browser-tab'
 import {
   isExpectedRuntimeBrowserRoute,
   isSshDeploymentClientBrowserRoute,
@@ -6,26 +7,23 @@ import {
 } from './workspace-browser-route-eligibility'
 import {
   workspaceBrowserLinkDestination,
-  openClientWorkspaceBrowserLink,
   prepareRuntimeBrowserLink,
   materializedBrowserLinkOutcome
 } from './workspace-browser-link-open'
+import { createClientBrowserTab } from './workspace-client-browser-tab-create'
 import { createWebRuntimeSessionBrowserTab } from '@/runtime/browser/creation/web-runtime-browser-creation'
 import type { WebRuntimeBrowserCreationFailureInfo } from '@/runtime/browser/creation/web-runtime-browser-creation-context'
 import { resolveWebRuntimeBrowserClientTargetGroup } from '@/runtime/browser/creation/web-runtime-browser-client-target-group'
 import { useAppStore } from '@/store/index'
-import { resolveNewBrowserTabProfile } from '@/store/slices/browser/profiles/browser-new-tab-profile'
 import {
   LOCAL_EXECUTION_HOST_ID,
   parseExecutionHostId
 } from '../../../../../shared/execution-host/execution-host'
-import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import { getClientCreationActionPolicy } from '../../workspace/creation/surface-policy/client-creation-action-policy'
 import type { ClientCreationActionAvailability } from '../../workspace/creation/surface-policy/client-creation-action-policy'
 import { resolveWorktreeOperationRoute } from '../../workspace/ownership/worktree-operation-route'
 import { getFixedWorkspaceOperationRoute } from '../../workspace/ownership/fixed-workspace-operation-route'
 import {
-  clientCreateFailure,
   hostUnavailableFailure,
   intentPresentation,
   NOT_WEB_LINK,
@@ -39,7 +37,6 @@ import type {
   BrowserLinkOpenContext,
   BrowserOpenOutcome
 } from '../navigation/browser-link-destination'
-import type { AppState } from '@/store/types'
 import type { SearchEngine } from '../../../../../shared/browser/navigation/browser-url'
 import type { BrowserClientHostPlacementPreference } from '../../../../../shared/browser/client-hosting/browser-client-host-placement'
 import type { TabSplitTarget } from '@/store/slices/tabs/tabs-slice-contract'
@@ -71,41 +68,6 @@ export type OpenWorkspaceBrowserTabRequest = {
   browseFromThisDevice?: boolean
   /** Override placement for links whose pane explicitly requires server ownership. */
   placementPreference?: BrowserClientHostPlacementPreference
-}
-
-async function createClientBrowserTab(
-  state: AppState,
-  request: OpenWorkspaceBrowserTabRequest,
-  hostId: ExecutionHostId,
-  presentation: { error: string; title: string },
-  // Desktop-rendered pages in runtime workspaces keep runtime ownership or palette/activation disowns their tabs.
-  ownerHostId: ExecutionHostId = hostId
-): Promise<string | null> {
-  if (request.linkContext) {
-    const destination = {
-      ...workspaceBrowserLinkDestination(request, ownerHostId, null, hostId),
-      reuseWebsite: request.linkContext.reuseWebsite
-    }
-    const outcome = await openClientWorkspaceBrowserLink(request, destination, presentation.title)
-    request.onLinkOutcome?.(outcome)
-    return outcome.status === 'opened' ? outcome.result.browserPageId : null
-  }
-  try {
-    const created = state.createBrowserTab(request.workspaceId, request.url, {
-      activate: request.focusOnCreate !== false,
-      browserRuntimeEnvironmentId: null,
-      focusAddressBar: false,
-      executionHostId: ownerHostId,
-      ...resolveNewBrowserTabProfile(state, request.workspaceId, hostId),
-      targetGroupId: request.targetGroupId,
-      ...(request.split ? { split: request.split } : {}),
-      ...(request.afterTabId ? { afterTabId: request.afterTabId } : {}),
-      title: presentation.title
-    })
-    return created.activePageId ?? null
-  } catch (error) {
-    throw clientCreateFailure(presentation.error, error)
-  }
 }
 
 function assertManagedBrowserEnabled(
@@ -159,6 +121,13 @@ export async function openWorkspaceBrowserTab(
       presentation.error,
       'browser owner assertion is ambiguous',
       'owner_ambiguous'
+    )
+  }
+  if (expectedEnvironmentId !== null && !environmentId) {
+    return openInlineRemoteOwnedLinkInLocalWorkspace(
+      request,
+      expectedEnvironmentId,
+      presentation.title
     )
   }
   const runtimeOwnerRoute =

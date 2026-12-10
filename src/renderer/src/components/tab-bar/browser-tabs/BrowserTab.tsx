@@ -40,6 +40,7 @@ const LazyBrowserTabContextMenu = lazyWithRetry(
 
 import { formatBrowserTabUrlLabel, getBrowserTabLabel } from './browser-tab-label'
 import { isBlankBrowserUrl } from '@/lib/browser/palette/browser-palette-search'
+import { runtimeEnvironmentIdOrLocalUnlessTwin } from '@/lib/workspace/ownership/worktree-runtime-owner'
 
 export default function BrowserTab({
   tab,
@@ -77,6 +78,16 @@ export default function BrowserTab({
   const hasOpenedMenu = useLatchedOpen(menuOpen)
 
   const tabLabel = getBrowserTabLabel(tab, t)
+  const inlineRemoteHostLabel = useAppStore((s) => {
+    if (runtimeEnvironmentIdOrLocalUnlessTwin(s, tab.worktreeId) !== null) {
+      return null
+    }
+    const pageEnvId = (s.browserPagesByWorkspace[tab.id] ?? [])[0]?.browserRuntimeEnvironmentId
+    if (!pageEnvId) {
+      return null
+    }
+    return s.runtimeEnvironments?.find((env) => env.id === pageEnvId)?.name ?? null
+  })
   const audible = useAppStore((s) =>
     (s.browserPagesByWorkspace[tab.id] ?? []).some((page) => s.browserAudiblePageIds[page.id])
   )
@@ -167,6 +178,14 @@ export default function BrowserTab({
       {/* Keep browser identity distinct on inactive tabs too; muted icons look disabled. */}
       <TabLeadingIcon spec={leadingIcon} isActive={isActive} />
       <span className={`${TAB_LABEL_WIDTH_CLASSES} mr-1`}>{tabLabel}</span>
+      {inlineRemoteHostLabel ? (
+        <span
+          data-testid="browser-tab-remote-host-badge"
+          className="mr-1 shrink-0 rounded bg-muted px-1 py-0.5 text-2xs font-medium text-muted-foreground"
+        >
+          {inlineRemoteHostLabel}
+        </span>
+      ) : null}
       {hasPendingPrompt && (
         <span
           data-browser-tab-prompt-badge=""

@@ -1,6 +1,11 @@
 import React from 'react'
-import { FilePlus, FileText, Globe, Smartphone, TerminalSquare } from 'lucide-react'
+import { FilePlus, FileText, Globe, Laptop, Server, Smartphone, TerminalSquare } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
+import {
+  openCrossHostRemoteBrowserTabInLocalWorkspace,
+  resolveActiveGroupRemoteEnvironmentId,
+  usePairedRemoteBrowserHosts
+} from '@/lib/browser/workspace/cross-host-remote-browser-tab'
 import { MobileEmulatorTabIntroCallout } from '../../emulator-pane/tab-intro/MobileEmulatorTabIntroCallout'
 import { NewTabMenuTipSlot } from '../menu-fit/NewTabMenuTipSlot'
 import { ShellIcon } from '../../terminal/shells/ShellIcon'
@@ -38,6 +43,7 @@ export type TabBarStaticCreateMenuActions = Pick<
 }
 
 export function TabBarStaticCreateMenu({
+  worktreeId,
   groupId,
   terminalOnly,
   mobileEmulatorEnabled,
@@ -51,6 +57,7 @@ export function TabBarStaticCreateMenu({
   queueNewActiveTerminalFocusAfterNewTabMenuClose
 }: {
   props: TabBarStaticCreateMenuActions
+  worktreeId?: string
   groupId: string
   terminalOnly: boolean
   mobileEmulatorEnabled: boolean
@@ -73,6 +80,10 @@ export function TabBarStaticCreateMenu({
     onOpenFileTab
   } = props
   const pluginNewFiles = usePluginNewFiles()
+  const pairedBrowserHosts = usePairedRemoteBrowserHosts(worktreeId ?? '')
+  const activeGroupRemoteEnvId = useAppStore((state) =>
+    worktreeId ? resolveActiveGroupRemoteEnvironmentId(state, worktreeId, groupId) : null
+  )
   // A teammate's emulator streams the host's simulator to their own tab, as a paired desktop's does.
   const emulatorOffered = !terminalOnly && mobileEmulatorCreationEnabled
   const simulatorAvailable = emulatorOffered && mobileEmulatorEnabled
@@ -104,15 +115,53 @@ export function TabBarStaticCreateMenu({
             }
           }
         ]
+  const browserLabel = t('auto.components.tab.bar.TabBar.4833fb2cbe', 'New Browser Tab')
+  const browserChoices =
+    worktreeId && pairedBrowserHosts.length > 0
+      ? [
+          {
+            id: 'local',
+            label: '本地新建',
+            ariaLabel: '本地新建浏览器',
+            badge: '本机',
+            icon: <Laptop className="size-3.5" />,
+            showItemShortcut: true,
+            run: onNewBrowserTab
+          },
+          ...pairedBrowserHosts.map((host) => ({
+            id: `remote-${host.id}`,
+            label: `${host.name} 上新建`,
+            ariaLabel: `在 ${host.name} 上新建浏览器`,
+            badge: activeGroupRemoteEnvId === host.id ? '推荐 · 远端' : '远端',
+            icon: <Server className="size-3.5" />,
+            run: () => {
+              void openCrossHostRemoteBrowserTabInLocalWorkspace({
+                localWorktreeId: worktreeId,
+                remoteEnvironmentId: host.id,
+                remoteEnvironmentName: host.name,
+                targetGroupId: groupId
+              })
+            }
+          }))
+        ]
+      : undefined
   const browserItems: TabBarCreateRowItem[] =
     !terminalOnly && managedBrowserCreationEnabled
       ? [
           {
             id: 'browser',
-            label: t('auto.components.tab.bar.TabBar.4833fb2cbe', 'New Browser Tab'),
+            label: browserLabel,
             icon: <Globe className={ICON_CLASS} />,
             actionId: 'tab.newBrowser',
-            run: onNewBrowserTab
+            run: onNewBrowserTab,
+            ...(browserChoices
+              ? {
+                  choices: browserChoices,
+                  preferredChoiceId: activeGroupRemoteEnvId
+                    ? `remote-${activeGroupRemoteEnvId}`
+                    : 'local'
+                }
+              : {})
           }
         ]
       : []

@@ -13,10 +13,11 @@ export function closeRemoteBrowserPageInOwningEnvironment(
   recordCloseIntents: (closes: readonly PendingClientHostedBrowserClose[]) => void
 ): void {
   const target: RuntimeClientTarget = { kind: 'environment', environmentId: handle.environmentId }
+  const effectiveWorktreeId = handle.remoteWorktreeId ?? worktreeId
   void callRuntimeRpc(
     target,
     'browser.tabClose',
-    { worktree: toRuntimeWorktreeSelector(worktreeId), page: handle.remotePageId },
+    { worktree: toRuntimeWorktreeSelector(effectiveWorktreeId), page: handle.remotePageId },
     { timeoutMs: 15_000 }
   ).catch((error) => {
     // Persist undelivered close for reconnect because runtime persists client-hosted pages. Definitive page-unknown proves nothing can resurrect.

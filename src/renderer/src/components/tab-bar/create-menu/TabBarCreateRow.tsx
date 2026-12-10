@@ -23,6 +23,7 @@ import {
 } from '../../../../../shared/new-tab-menu/new-tab-menu-layout'
 import type { KeybindingActionId } from '../../../../../shared/keybindings/types'
 import type { TabBarCreateRowItem } from './tab-bar-create-row-item'
+import { TabBarCreateRowChoiceMenu } from './TabBarCreateRowChoiceMenu'
 import { CREATE_ROW_HIGHLIGHT_CLASS, TabBarCreateRowIcons } from './TabBarCreateRowIcons'
 
 const LazyTabBarCreateRowCustomizer = lazyWithRetry(
@@ -76,15 +77,24 @@ export function TabBarCreateRow({
   const hoverTooltip = useCreateRowHoverTooltip()
   const { scrollerRef, scroller, attachScroller, overflow, revealIcon } = useCreateRowScroller()
   const [recordingActionId, setRecordingActionId] = useState<KeybindingActionId | null>(null)
+  const [expandedChoiceItemId, setExpandedChoiceItemId] = useState<string | null>(null)
   const customizeIndex = visible.length
   const active = Math.min(activeIndex, customizeIndex)
   const keyboardActive = rowFocused && keyboardNav
   const visibleIds = visible.map((item) => item.id)
   const below = renderBelow?.(new Set(visibleIds), { scroller, order: visibleIds.join(' ') })
+  const expandedChoiceItem = expandedChoiceItemId
+    ? (visible.find((item) => item.id === expandedChoiceItemId) ?? null)
+    : null
 
   useShortcutRecorderFocus(recordingActionId !== null)
 
   const run = (item: TabBarCreateRowItem): void => {
+    if (item.choices && item.choices.length > 0) {
+      setExpandedChoiceItemId((cur) => (cur === item.id ? null : item.id))
+      return
+    }
+    setExpandedChoiceItemId(null)
     item.run()
     closeMenu()
   }
@@ -92,17 +102,32 @@ export function TabBarCreateRow({
   if (!customizable) {
     return (
       <>
-        {visible.map((item) => {
+        {visible.flatMap((item) => {
           const shortcut = item.actionId
             ? formatOptionalPrimaryShortcutLabel(item.actionId, keybindings)
             : null
-          return (
+          if (item.choices && item.choices.length > 0) {
+            return item.choices.map((choice) => (
+              <DropdownMenuItem
+                key={`${item.id}:${choice.id}`}
+                onSelect={() => choice.run()}
+                variant="create"
+              >
+                <span className="flex text-muted-foreground">{choice.icon}</span>
+                <span className="flex-1">{choice.ariaLabel ?? choice.label}</span>
+                {choice.showItemShortcut && shortcut ? (
+                  <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>
+                ) : null}
+              </DropdownMenuItem>
+            ))
+          }
+          return [
             <DropdownMenuItem key={item.id} onSelect={() => item.run()} variant="create">
               <span className="flex text-muted-foreground">{item.icon}</span>
               <span className="flex-1">{item.label}</span>
               {shortcut ? <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut> : null}
             </DropdownMenuItem>
-          )
+          ]
         })}
         {below}
       </>
@@ -183,6 +208,7 @@ export function TabBarCreateRow({
           <TabBarCreateRowIcons
             items={visible}
             highlightedIndex={keyboardActive ? active : hoveredIndex}
+            expandedItemId={expandedChoiceItem?.id ?? null}
             tooltipIndex={keyboardActive ? active : hoverTooltip.tooltipIndex}
             overflow={overflow}
             scrollerRef={scrollerRef}
@@ -269,6 +295,19 @@ export function TabBarCreateRow({
           </React.Suspense>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
+      {expandedChoiceItem?.choices ? (
+        <TabBarCreateRowChoiceMenu
+          choices={expandedChoiceItem.choices}
+          preferredChoiceId={expandedChoiceItem.preferredChoiceId}
+          shortcutActionId={expandedChoiceItem.actionId}
+          onDismiss={() => setExpandedChoiceItemId(null)}
+          onPick={(choice) => {
+            setExpandedChoiceItemId(null)
+            choice.run()
+            closeMenu()
+          }}
+        />
+      ) : null}
       {/* The row is one menu item; announce which icon ←/→ landed on. */}
       <span className="sr-only" aria-live="polite">
         {keyboardActive ? (activeItem?.label ?? customizeLabel) : ''}

@@ -96,6 +96,8 @@ export type RemoteBrowserPageHandle = {
   initializationPresentation?: BrowserInitializationPresentation
   environmentId: string
   remotePageId: string
+  /** Remote host worktree ID when a remote browser tab is mounted inline inside a local worktree. */
+  remoteWorktreeId?: string
   /** Profile identity confirmed by the host's current page snapshot. */
   browserProfileId?: string
   placement?: RuntimeBrowserPlacement

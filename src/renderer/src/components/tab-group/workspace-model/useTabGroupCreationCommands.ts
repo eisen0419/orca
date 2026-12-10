@@ -14,6 +14,7 @@ import {
   getSimulatorTabForWorktree
 } from '@/lib/simulator/tabs/ensure-simulator-tab'
 import { buildDuplicatedBrowserTabOptions } from '@/lib/browser/workspace/duplicate-browser-tab-options'
+import { openCrossHostRemoteBrowserTabInLocalWorkspace } from '@/lib/browser/workspace/cross-host-remote-browser-tab'
 import { runtimeEnvironmentIdOrLocalUnlessTwin } from '@/lib/workspace/ownership/worktree-runtime-owner'
 import { browserWorkspaceHasRemoteOwner } from '@/runtime/browser/ownership/remote-browser-tab-ownership'
 import { getClientCreationActionPolicy } from '@/lib/workspace/creation/surface-policy/client-creation-action-policy'
@@ -100,6 +101,21 @@ export function useTabGroupCreationCommands({
               'The paired runtime could not duplicate the managed browser tab.'
             )
           )
+        }
+        const inlineRemoteEnvId = !runtimeEnvironmentId
+          ? (
+              state.browserPagesByWorkspace[source.id] ?? []
+            )[0]?.browserRuntimeEnvironmentId?.trim() || null
+          : null
+        if (inlineRemoteEnvId) {
+          await openCrossHostRemoteBrowserTabInLocalWorkspace({
+            localWorktreeId: worktreeId,
+            remoteEnvironmentId: inlineRemoteEnvId,
+            url: source.url,
+            targetGroupId: groupId,
+            afterTabId: sourceUnifiedTabId
+          })
+          return
         }
         // Why no targetGroupId: a source-following duplicate joins the source's live group.
         createBrowserTab(worktreeId, source.url, {

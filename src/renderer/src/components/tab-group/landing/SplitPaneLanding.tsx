@@ -1,7 +1,7 @@
 import { shallow } from 'zustand/shallow'
 import { useAppStoreWithHostStatuses } from '@/store/slices/runtime-status/views/use-runtime-status-view'
 import { useCallback, useRef, useState } from 'react'
-import { FilePlus, Globe, Smartphone, TerminalSquare, X } from 'lucide-react'
+import { FilePlus, Globe, Server, Smartphone, TerminalSquare, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAppStore } from '../../../store/index'
 import { useOptionalShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
@@ -12,6 +12,10 @@ import {
   showClientCreationActionError
 } from '@/lib/workspace/creation/surface-policy/client-creation-action-error'
 import { openNewTerminalTabInWorkspace } from '@/store/terminals/tabs/creation/terminal-active-workspace-creation'
+import {
+  openCrossHostRemoteBrowserTabInLocalWorkspace,
+  usePairedRemoteBrowserHosts
+} from '@/lib/browser/workspace/cross-host-remote-browser-tab'
 import { getWorkspaceClientCreationActionPolicy } from '@/lib/workspace/creation/surface-policy/client-creation-action-policy'
 import { openMobileEmulatorTab } from '@/lib/simulator/launch/open-mobile-emulator-tab'
 import {
@@ -80,6 +84,7 @@ export function SplitPaneLanding({
   const browserShortcut = useOptionalShortcutLabel('tab.newBrowser')
   const markdownShortcut = useOptionalShortcutLabel('tab.newMarkdown')
   const emulatorShortcut = useOptionalShortcutLabel('tab.newSimulator')
+  const pairedBrowserHosts = usePairedRemoteBrowserHosts(worktreeId)
 
   const openTerminal = (): void => {
     void openNewTerminalTabInWorkspace(useAppStore.getState, worktreeId, groupId).catch(
@@ -112,6 +117,33 @@ export function SplitPaneLanding({
     )
   }
 
+  const baseBrowserLabel = t('components.tabGroup.splitPaneLanding.browser', 'Browser')
+  const hasRemoteChoices = pairedBrowserHosts.length > 0
+  const browserLandingActions: LandingAction[] = browserEnabled
+    ? [
+        {
+          id: 'browser',
+          icon: Globe,
+          label: hasRemoteChoices ? `${baseBrowserLabel}（本地）` : baseBrowserLabel,
+          shortcut: browserShortcut,
+          onSelect: openBrowser
+        },
+        ...pairedBrowserHosts.map((host): LandingAction => ({
+          id: `browser-remote-${host.id}`,
+          icon: Server,
+          label: `${baseBrowserLabel} · ${host.name}`,
+          shortcut: null,
+          onSelect: () =>
+            void openCrossHostRemoteBrowserTabInLocalWorkspace({
+              localWorktreeId: worktreeId,
+              remoteEnvironmentId: host.id,
+              remoteEnvironmentName: host.name,
+              targetGroupId: groupId
+            }).catch(showClientCreationActionError)
+        }))
+      ]
+    : []
+
   const actions: LandingAction[] = [
     {
       id: 'terminal',
@@ -120,15 +152,7 @@ export function SplitPaneLanding({
       shortcut: terminalShortcut,
       onSelect: openTerminal
     },
-    browserEnabled
-      ? {
-          id: 'browser',
-          icon: Globe,
-          label: t('components.tabGroup.splitPaneLanding.browser', 'Browser'),
-          shortcut: browserShortcut,
-          onSelect: openBrowser
-        }
-      : null,
+    ...browserLandingActions,
     {
       id: 'markdown',
       icon: FilePlus,

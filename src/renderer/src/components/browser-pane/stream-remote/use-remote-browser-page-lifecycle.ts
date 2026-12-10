@@ -65,15 +65,19 @@ export function useRemoteBrowserPageLifecycle({
   const currentWorkspaceIdRef = useRef(browserTab.workspaceId)
   const currentBrowserTabIdRef = useRef(browserTab.id)
   const currentBrowserTabUrlRef = useRef(browserTab.url)
-  const runtimeWorktree = useMemo(() => toRuntimeWorktreeSelector(worktreeId), [worktreeId])
+  const storedRemoteWorktreeId = useAppStore(
+    (s) => s.remoteBrowserPageHandlesByPageId[browserTab.id]?.remoteWorktreeId ?? null
+  )
+  const runtimeWorktree = useMemo(
+    () => toRuntimeWorktreeSelector(storedRemoteWorktreeId ?? worktreeId),
+    [storedRemoteWorktreeId, worktreeId]
+  )
   const runtimeWorktreeRef = useRef(runtimeWorktree)
   const activeRuntimeEnvironmentIdRef = useRef<string | null>(activeRuntimeEnvironmentId)
   // The lifecycle is built once; bridge committed callbacks to avoid stale render closures.
   const streamBridgeRef = useRef<RemoteBrowserStreamBridge>(NO_REMOTE_BROWSER_STREAM_BRIDGE)
   const lifecycleRef = useRef<RemoteBrowserStreamLifecycle | null>(null)
   const viewer = useRemoteBrowserStreamViewerState(() => currentBrowserTabIdRef.current)
-  const closeBrowserPage = useAppStore((s) => s.closeBrowserPage)
-  const closeBrowserTab = useAppStore((s) => s.closeBrowserTab)
   // Stable for the provider's life, so the once-built lifecycle may hold it.
   const confirm = useConfirmationDialog()
 
@@ -120,13 +124,19 @@ export function useRemoteBrowserPageLifecycle({
       readStoredHandle: () =>
         useAppStore.getState().remoteBrowserPageHandlesByPageId[currentBrowserTabIdRef.current] ??
         null,
-      writeStoredHandle: (handle) =>
-        useAppStore.getState().setRemoteBrowserPageHandle(currentBrowserTabIdRef.current, handle),
-      removeStoredHandle: (remotePageId) => {
+      writeStoredHandle: (handle) => {
+        const state = useAppStore.getState()
+        const remoteWorktreeId =
+          state.remoteBrowserPageHandlesByPageId[currentBrowserTabIdRef.current]?.remoteWorktreeId
+        state.setRemoteBrowserPageHandle(
+          currentBrowserTabIdRef.current,
+          remoteWorktreeId ? { ...handle, remoteWorktreeId } : handle
+        )
+      },
+      removeStoredHandle: (remotePageId) =>
         useAppStore
           .getState()
-          .removeRemoteBrowserPageHandle(currentBrowserTabIdRef.current, remotePageId)
-      },
+          .removeRemoteBrowserPageHandle(currentBrowserTabIdRef.current, remotePageId),
       getDeviceScaleFactor: getRemoteBrowserDeviceScaleFactor,
       setStatus: (status) => {
         setStreamStatus(status)
@@ -147,14 +157,16 @@ export function useRemoteBrowserPageLifecycle({
   }
   const lifecycle = lifecycleRef.current
 
-  const runtimeTarget = useCallback(() => {
-    return activeRuntimeEnvironmentId
-      ? ({
-          kind: 'environment',
-          environmentId: activeRuntimeEnvironmentId
-        } satisfies RuntimeClientTarget)
-      : null
-  }, [activeRuntimeEnvironmentId])
+  const runtimeTarget = useCallback(
+    () =>
+      activeRuntimeEnvironmentId
+        ? ({
+            kind: 'environment' as const,
+            environmentId: activeRuntimeEnvironmentId
+          } satisfies RuntimeClientTarget)
+        : null,
+    [activeRuntimeEnvironmentId]
+  )
 
   const { clearFrame: clearFrameState } = frameState
   const clearStreamFrame = useCallback((): void => {
@@ -179,19 +191,16 @@ export function useRemoteBrowserPageLifecycle({
       setPaneNotice(null)
       setPaneBusy(false)
       // Why: a runtime-side tab close mirrors closing the visible tab; don't leave a dead pane behind.
-      const workspacePageCount = state.browserPagesByWorkspace[browserTab.workspaceId]?.length ?? 0
-      if (workspacePageCount <= 1) {
-        closeBrowserTab(browserTab.workspaceId)
-        return
+      if ((state.browserPagesByWorkspace[browserTab.workspaceId]?.length ?? 0) <= 1) {
+        state.closeBrowserTab(browserTab.workspaceId)
+      } else {
+        state.closeBrowserPage(browserTab.id)
       }
-      closeBrowserPage(browserTab.id)
     },
     [
       browserTab.id,
       browserTab.workspaceId,
       clearStreamFrame,
-      closeBrowserPage,
-      closeBrowserTab,
       lifecycle,
       resetRemoteInputQueue,
       setPaneBusy,

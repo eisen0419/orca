@@ -66,6 +66,18 @@ export function canOpenWorkspaceBrowserTabOnRuntime(
 ): boolean {
   const availability = getWorkspaceClientCreationActionPolicy(state, workspaceId)['managed-browser']
   const route = resolveWorktreeOperationRoute(state, workspaceId)
+  if (
+    availability.state === 'enabled' &&
+    route &&
+    route.runtimeEnvironmentId === null &&
+    (state.runtimeEnvironments ?? []).some(
+      (env) =>
+        env.id === expectedRuntimeEnvironmentId.trim() &&
+        !state.removedRuntimeEnvironmentIds?.has(env.id)
+    )
+  ) {
+    return true
+  }
   return (
     isExpectedRuntimeBrowserRoute(
       state,
