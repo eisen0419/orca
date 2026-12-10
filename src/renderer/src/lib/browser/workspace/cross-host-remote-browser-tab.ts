@@ -62,11 +62,11 @@ export async function openCrossHostRemoteBrowserTabInLocalWorkspace(args: {
   })
 
   try {
-    const remoteWorktreeId = await resolveRemoteBrowserWorktreeId(
+    let remoteWorktreeId = await resolveRemoteBrowserWorktreeId(
       args.localWorktreeId,
       args.remoteEnvironmentId
     )
-    const createReply = await callRemoteRuntime<{ browserPageId?: string }>(
+    let createReply = await callRemoteRuntime<{ browserPageId?: string }>(
       args.remoteEnvironmentId,
       'browser.tabCreate',
       {
@@ -75,6 +75,27 @@ export async function openCrossHostRemoteBrowserTabInLocalWorkspace(args: {
         activate: false
       }
     )
+    if (
+      !createReply.ok &&
+      (createReply.code === 'selector_not_found' ||
+        createReply.code === 'not_found' ||
+        createReply.message.includes('selector_not_found'))
+    ) {
+      remoteWorktreeId = await resolveRemoteBrowserWorktreeId(
+        args.localWorktreeId,
+        args.remoteEnvironmentId,
+        { forceRefresh: true }
+      )
+      createReply = await callRemoteRuntime<{ browserPageId?: string }>(
+        args.remoteEnvironmentId,
+        'browser.tabCreate',
+        {
+          worktree: toRuntimeWorktreeSelector(remoteWorktreeId),
+          url: targetUrl,
+          activate: false
+        }
+      )
+    }
     if (!createReply.ok || !createReply.result.browserPageId) {
       throw new Error(
         createReply.ok ? `Remote host ${hostName} returned no browserPageId` : createReply.message

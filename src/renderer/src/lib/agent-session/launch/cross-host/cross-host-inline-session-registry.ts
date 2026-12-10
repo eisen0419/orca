@@ -206,7 +206,7 @@ export function getCrossHostInlineSessionsForLocalWorktree(
       matches.push(entry)
     }
   }
-  return matches
+  return matches.sort((left, right) => right.createdAt - left.createdAt)
 }
 
 export function crossHostInlineSessionOwner(

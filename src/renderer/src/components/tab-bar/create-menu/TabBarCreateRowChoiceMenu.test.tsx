@@ -4,6 +4,11 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Laptop, Server } from 'lucide-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  getCrossHostInlineSessionsForLocalWorktree,
+  registerCrossHostInlineSession,
+  resetCrossHostInlineSessionsForTests
+} from '@/lib/agent-session/launch/cross-host/cross-host-inline-session-registry'
 import { listPairedRemoteBrowserHosts } from '@/lib/browser/workspace/cross-host-remote-browser-tab'
 import type { AppState } from '@/store/types'
 import { buildTabCreateMenuOptions } from './tab-create-menu-options'
@@ -130,5 +135,40 @@ describe('New Browser Tab local vs paired remote host choice', () => {
       remoteBtn?.click()
     })
     expect(pickedIds).toEqual(['remote-env-us'])
+  })
+
+  it('orders inline session bindings newest-first so deleted older remote worktrees are never picked ahead of live sessions', () => {
+    resetCrossHostInlineSessionsForTests()
+    registerCrossHostInlineSession({
+      sessionId: 'sess-old',
+      tabId: 'tab-old',
+      localWorktreeId: 'wt-local',
+      localWorktreePath: '/tmp/wt-local',
+      localRepoId: 'repo-local',
+      remoteEnvironmentId: 'env-us',
+      remoteEnvironmentName: 'us-macmini',
+      remoteExecutionHostId: 'runtime:env-us',
+      remoteWorktreeId: 'wt-deleted-old',
+      remoteWorktreePath: '/Users/happy/orca/projects/old',
+      remoteRepoId: 'repo-old',
+      createdAt: 100
+    })
+    registerCrossHostInlineSession({
+      sessionId: 'sess-live',
+      tabId: 'tab-live',
+      localWorktreeId: 'wt-local',
+      localWorktreePath: '/tmp/wt-local',
+      localRepoId: 'repo-local',
+      remoteEnvironmentId: 'env-us',
+      remoteEnvironmentName: 'us-macmini',
+      remoteExecutionHostId: 'runtime:env-us',
+      remoteWorktreeId: 'wt-live-new',
+      remoteWorktreePath: '/Users/happy/orca/projects/new',
+      remoteRepoId: 'repo-new',
+      createdAt: 200
+    })
+    const matches = getCrossHostInlineSessionsForLocalWorktree('wt-local')
+    expect(matches.map((m) => m.remoteWorktreeId)).toEqual(['wt-live-new', 'wt-deleted-old'])
+    resetCrossHostInlineSessionsForTests()
   })
 })

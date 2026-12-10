@@ -127,23 +127,39 @@ function extractPathBasename(filePath: string | undefined): string {
 
 export async function resolveRemoteBrowserWorktreeId(
   localWorktreeId: string,
-  remoteEnvironmentId: string
+  remoteEnvironmentId: string,
+  options?: { forceRefresh?: boolean }
 ): Promise<string> {
   const cacheKey = `${localWorktreeId}::${remoteEnvironmentId}`
-  const inlineMatch = getCrossHostInlineSessionsForLocalWorktree(localWorktreeId).find(
-    (entry) => entry.remoteEnvironmentId === remoteEnvironmentId
-  )
-  if (inlineMatch?.remoteWorktreeId) {
-    cachedRemoteWorktreeByPair.set(cacheKey, inlineMatch.remoteWorktreeId)
-    return inlineMatch.remoteWorktreeId
-  }
-
-  const cached = cachedRemoteWorktreeByPair.get(cacheKey)
-  if (cached) {
-    return cached
-  }
-
   const state = useAppStore.getState()
+  if (options?.forceRefresh) {
+    cachedRemoteWorktreeByPair.delete(cacheKey)
+  } else {
+    const openTabs = state.unifiedTabsByWorktree?.[localWorktreeId] ?? []
+    for (const tab of openTabs) {
+      const openSession = getCrossHostInlineSessionByTabId(tab.id)
+      if (
+        openSession?.remoteEnvironmentId === remoteEnvironmentId &&
+        openSession.remoteWorktreeId
+      ) {
+        cachedRemoteWorktreeByPair.set(cacheKey, openSession.remoteWorktreeId)
+        return openSession.remoteWorktreeId
+      }
+    }
+    const inlineMatch = getCrossHostInlineSessionsForLocalWorktree(localWorktreeId).find(
+      (entry) => entry.remoteEnvironmentId === remoteEnvironmentId
+    )
+    if (inlineMatch?.remoteWorktreeId) {
+      cachedRemoteWorktreeByPair.set(cacheKey, inlineMatch.remoteWorktreeId)
+      return inlineMatch.remoteWorktreeId
+    }
+
+    const cached = cachedRemoteWorktreeByPair.get(cacheKey)
+    if (cached) {
+      return cached
+    }
+  }
+
   const localWorktree = (state.allWorktrees?.() ?? []).find((wt) => wt.id === localWorktreeId)
   const localBase = extractPathBasename(localWorktree?.path)
 
