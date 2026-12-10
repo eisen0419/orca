@@ -175,7 +175,7 @@ export async function adoptNewCrossHostRemotePopupTabs(args: {
         remoteTab.title?.trim() ||
         translate('auto.store.slices.browser.d175274b6d', 'New Browser Tab')
       const createdWorkspace = state.createBrowserTab(localWorktreeId, initialUrl, {
-        activate: remoteTab.active !== false,
+        activate: true,
         browserPageId: provisionalLocalId,
         browserRuntimeEnvironmentId: runtimeEnvironmentId,
         focusAddressBar: false,

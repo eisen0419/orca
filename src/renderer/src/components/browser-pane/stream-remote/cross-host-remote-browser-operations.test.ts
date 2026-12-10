@@ -265,7 +265,9 @@ describe('cross-host remote browser resolution auto-adaptation, left-click popup
       {
         browserPageId: 'remote-popup-ctrl',
         index: 3,
-        active: true,
+        // Remote host sets active=false for RPC-injected clicks so its own desktop doesn't jump;
+        // the client's local worktree MUST still activate the newly opened popup tab!
+        active: false,
         url: 'https://ctrl.racknerd.com:5656/login.php',
         title: 'SolusVM Control Panel'
       }
@@ -286,6 +288,8 @@ describe('cross-host remote browser resolution auto-adaptation, left-click popup
       remotePageId: 'remote-popup-ctrl',
       remoteWorktreeId: 'wt-remote-mirror'
     })
+    const activeBrowserWsId = useAppStore.getState().activeBrowserTabIdByWorktree['wt-local']
+    expect(activeBrowserWsId).not.toBe(sourceWs.id)
   })
 
   it('always clears paneBusy after navigation even if a concurrent viewport resize bumped operationGeneration', async () => {
