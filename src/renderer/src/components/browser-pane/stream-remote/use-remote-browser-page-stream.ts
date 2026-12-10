@@ -2,13 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import type { BrowserTabInfo } from '../../../../../shared/browser/runtime/runtime-browser-contracts'
 import type { RemoteBrowserStreamLifecycle } from './remote-browser-stream-lifecycle'
-import {
-  areRemoteViewportSizesNear,
-  type RemoteBrowserStreamToken,
-  type RemoteBrowserViewportSize
+import type {
+  RemoteBrowserStreamToken,
+  RemoteBrowserViewportSize
 } from './remote-browser-stream-tokens'
 import type { BrowserPage } from '../../../../../shared/browser/workspaces/browser-workspace-types'
-import { getBrowserViewportPreset } from '../../../../../shared/browser/guest-lifecycle/browser-viewport-presets'
 import { useRemoteBrowserStreamActivation } from './use-remote-browser-stream-activation'
 import {
   createRemoteBrowserFrameDecodePacer,
@@ -22,6 +20,7 @@ import type {
 } from './remote-browser-page-input-model'
 import { RemoteBrowserCssViewportSync } from './remote-browser-css-viewport-sync'
 import { useRemoteBrowserLosslessSettle } from './remote-browser-lossless-settle'
+import { useRemoteBrowserHostCeiling } from './use-remote-browser-host-ceiling'
 
 export function useRemoteBrowserPageStream({
   activeRuntimeEnvironmentId,
@@ -79,8 +78,23 @@ export function useRemoteBrowserPageStream({
   const decodePacerRef = useRef<RemoteBrowserFrameDecodePacer | null>(null)
   const runtimeTargetRef = useRef(runtimeTarget)
   const runtimeWorktreeRef = useRef(runtimeWorktree)
-  const readRemoteViewportSizeRef = useRef<() => RemoteBrowserViewportSize | null>(() => null)
   const cssViewportSyncRef = useRef<RemoteBrowserCssViewportSync | null>(null)
+  const {
+    readRemoteViewportSize,
+    readRemoteViewportSizeRef,
+    waitForRemoteViewportSize,
+    noteDecodedFrameCeiling
+  } = useRemoteBrowserHostCeiling({
+    activeRuntimeEnvironmentId,
+    browserPageId,
+    viewportPresetId,
+    remoteViewportRef,
+    remoteViewportSizeRef,
+    remoteViewportTimerRef,
+    isActiveRef,
+    lifecycle,
+    invalidateCssViewportSync: useCallback((): void => cssViewportSyncRef.current?.invalidate(), [])
+  })
   const getCssViewportSync = useCallback((): RemoteBrowserCssViewportSync => {
     if (!cssViewportSyncRef.current) {
       cssViewportSyncRef.current = new RemoteBrowserCssViewportSync({
@@ -106,63 +120,12 @@ export function useRemoteBrowserPageStream({
       })
     }
     return cssViewportSyncRef.current
-  }, [lifecycle, remoteCssViewportSizeRef])
-
-  const rememberRemoteViewportSize = useCallback(
-    (next: RemoteBrowserViewportSize): RemoteBrowserViewportSize => {
-      const prev = remoteViewportSizeRef.current
-      if (prev && areRemoteViewportSizesNear(prev, next)) {
-        return prev
-      }
-      remoteViewportSizeRef.current = next
-      return next
-    },
-    [remoteViewportSizeRef]
-  )
-
-  const readCurrentRemoteViewportSize = useCallback((): RemoteBrowserViewportSize | null => {
-    const element = remoteViewportRef.current
-    if (!element) {
-      return null
-    }
-    const rect = element.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) {
-      return null
-    }
-    // A preset replaces the pane-fitted size, as it replaces a local page box's.
-    const preset = getBrowserViewportPreset(viewportPresetId)
-    if (preset) {
-      const { width, height, deviceScaleFactor, mobile } = preset
-      return { width, height, device: { deviceScaleFactor, mobile } }
-    }
-    return {
-      width: Math.max(320, Math.round(rect.width)),
-      height: Math.max(240, Math.round(rect.height))
-    }
-  }, [remoteViewportRef, viewportPresetId])
-
-  const readRemoteViewportSize = useCallback((): RemoteBrowserViewportSize | null => {
-    const next = readCurrentRemoteViewportSize()
-    return next ? rememberRemoteViewportSize(next) : remoteViewportSizeRef.current
-  }, [readCurrentRemoteViewportSize, rememberRemoteViewportSize, remoteViewportSizeRef])
-
-  const waitForRemoteViewportSize =
-    useCallback(async (): Promise<RemoteBrowserViewportSize | null> => {
-      for (let i = 0; i < 3; i += 1) {
-        const next = readCurrentRemoteViewportSize()
-        if (next) {
-          return rememberRemoteViewportSize(next)
-        }
-        await new Promise<void>((r) => window.requestAnimationFrame(() => r()))
-      }
-      return readRemoteViewportSize()
-    }, [readCurrentRemoteViewportSize, readRemoteViewportSize, rememberRemoteViewportSize])
+  }, [lifecycle, readRemoteViewportSizeRef, remoteCssViewportSizeRef])
 
   useLayoutEffect(() => {
     runtimeTargetRef.current = runtimeTarget
     runtimeWorktreeRef.current = runtimeWorktree
-    readRemoteViewportSizeRef.current = readRemoteViewportSize
-  }, [readRemoteViewportSize, runtimeTarget, runtimeWorktree])
+  }, [runtimeTarget, runtimeWorktree])
 
   const syncRemoteViewport = useCallback(
     (pageId: string): Promise<void> => getCssViewportSync().sync(pageId),
@@ -214,6 +177,7 @@ export function useRemoteBrowserPageStream({
     readRemoteViewportSize,
     remoteViewportRef,
     remoteViewportTimerRef,
+    stagedPage,
     syncRemoteViewport
   ])
 
@@ -250,6 +214,7 @@ export function useRemoteBrowserPageStream({
               void syncRemoteViewportRef.current(pageId).catch(() => {})
             }
           }
+          noteDecodedFrameCeiling(metadata)
           commitDecodedFrame(nextUrl, metadata)
           setPaneBusy(false)
           losslessSettleRef.current.noteLiveFrame(frameToken, metadata, format)
@@ -264,6 +229,7 @@ export function useRemoteBrowserPageStream({
       imageRef,
       lifecycle,
       losslessSettleRef,
+      noteDecodedFrameCeiling,
       pendingFrameDecodeRef,
       setPaneBusy
     ]

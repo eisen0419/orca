@@ -175,6 +175,8 @@ export async function runRemoteBrowserNavigationCommand(
   } finally {
     if (ownsAction()) {
       setLocalLoading(false)
+    }
+    if (sequence === navigationSequence.current) {
       setPaneBusy(false)
     }
   }

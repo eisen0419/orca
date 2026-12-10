@@ -37,6 +37,25 @@ function clampViewportDimensions(size: RemoteBrowserViewportSize): ClampedDimens
   }
 }
 
+export function fitRemoteViewportToHostCeiling(
+  rawWidth: number,
+  rawHeight: number,
+  ceiling: { maxWidth: number; maxHeight: number }
+): { width: number; height: number } {
+  const clampedW = clampViewportBound(rawWidth, 320, 3840)
+  const clampedH = clampViewportBound(rawHeight, 240, 2160)
+  const scaleW = Number.isFinite(ceiling.maxWidth) ? ceiling.maxWidth / clampedW : 1
+  const scaleH = Number.isFinite(ceiling.maxHeight) ? ceiling.maxHeight / clampedH : 1
+  const scale = Math.min(1, scaleW, scaleH)
+  if (scale >= 0.999) {
+    return { width: clampedW, height: clampedH }
+  }
+  return {
+    width: Math.max(320, Math.min(Math.floor(ceiling.maxWidth), Math.round(clampedW * scale))),
+    height: Math.max(240, Math.min(Math.floor(ceiling.maxHeight), Math.round(clampedH * scale)))
+  }
+}
+
 function areDimensionsNear(a: ClampedDimensions, b: ClampedDimensions): boolean {
   return Math.abs(a.width - b.width) <= 3 && Math.abs(a.height - b.height) <= 3
 }
@@ -207,12 +226,6 @@ export class RemoteBrowserViewportUpdateTracker {
       Math.max(1, pending.requestedSize.device?.deviceScaleFactor ?? pending.deviceScaleFactor)
     )
     const expectedMobile = pending.requestedSize.device?.mobile === true
-    if (event.viewportWidth !== undefined && Math.abs(event.viewportWidth - expectedWidth) > 3) {
-      return false
-    }
-    if (event.viewportHeight !== undefined && Math.abs(event.viewportHeight - expectedHeight) > 3) {
-      return false
-    }
     if (
       event.deviceScaleFactor !== undefined &&
       Math.abs(event.deviceScaleFactor - expectedDsf) > 0.01
@@ -220,6 +233,27 @@ export class RemoteBrowserViewportUpdateTracker {
       return false
     }
     if (event.mobile !== undefined && event.mobile !== expectedMobile) {
+      return false
+    }
+    if (event.requestId !== undefined && event.requestId === pending.requestId) {
+      if (
+        event.viewportWidth !== undefined &&
+        (event.viewportWidth < 320 || event.viewportWidth > expectedWidth + 3)
+      ) {
+        return false
+      }
+      if (
+        event.viewportHeight !== undefined &&
+        (event.viewportHeight < 240 || event.viewportHeight > expectedHeight + 3)
+      ) {
+        return false
+      }
+      return true
+    }
+    if (event.viewportWidth !== undefined && Math.abs(event.viewportWidth - expectedWidth) > 3) {
+      return false
+    }
+    if (event.viewportHeight !== undefined && Math.abs(event.viewportHeight - expectedHeight) > 3) {
       return false
     }
     return true

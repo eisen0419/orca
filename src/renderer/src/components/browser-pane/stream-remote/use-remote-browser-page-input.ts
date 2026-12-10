@@ -78,7 +78,8 @@ export function useRemoteBrowserPageInput(input: RemoteBrowserPageInputParams): 
     isCurrentRemoteOperationToken,
     closeMissingRemotePage,
     scheduleRemoteTabInfoRefresh,
-    setPaneNotice
+    setPaneNotice,
+    onAfterPointerRelease
   } = input
   const {
     checkSelectListAfterPress,
@@ -255,6 +256,7 @@ export function useRemoteBrowserPageInput(input: RemoteBrowserPageInputParams): 
           onBeforeButton: menuPress ? () => hostContextMenus.markPressSent(menuPress) : undefined
         })
         scheduleRemoteTabInfoRefresh(operationToken, 250)
+        onAfterPointerRelease?.(button)
         await readSelectPopupAfterPress({ target, pageId, operationToken, button })
       } catch (error) {
         reportRemoteMouseError(error, operationToken, pageId)

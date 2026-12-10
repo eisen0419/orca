@@ -162,35 +162,45 @@ export function createRemoteBrowserLosslessSettleController(deps: {
   }
 }
 
+const NOOP_LOSSLESS_SETTLE_CONTROLLER: RemoteBrowserLosslessSettleController = {
+  noteLiveFrame: () => {},
+  cancel: () => {},
+  dispose: () => {}
+}
+
 export function useRemoteBrowserLosslessSettle(args: {
   lifecycle: RemoteBrowserStreamLifecycle
   runtimeTargetRef: React.RefObject<() => RemoteBrowserRuntimeTarget | null>
   runtimeWorktreeRef: React.RefObject<string>
   imageRef: React.RefObject<HTMLImageElement | null>
   commitDecodedFrame: (url: string, metadata: BrowserScreencastFrameMetadata) => void
+  enabled?: boolean
 }): React.RefObject<RemoteBrowserLosslessSettleController> {
   const controllerRef = useRef<RemoteBrowserLosslessSettleController | null>(null)
   if (!controllerRef.current) {
-    controllerRef.current = createRemoteBrowserLosslessSettleController({
-      isCurrentStreamToken: (candidate) => args.lifecycle.tokens.isCurrentStreamToken(candidate),
-      readTarget: () => args.runtimeTargetRef.current(),
-      readWorktree: () => args.runtimeWorktreeRef.current,
-      readPageId: () => args.lifecycle.tokens.remotePage,
-      captureLosslessPng: ({ target, worktree, pageId }) =>
-        callRuntimeRpc<BrowserScreenshotResult>(
-          target,
-          'browser.screenshot',
-          { worktree, page: pageId, format: 'png' },
-          { timeoutMs: 5_000, suppressFeatureInteraction: true, background: true }
-        ),
-      onSettledFrame: (settledUrl, settledMetadata) => {
-        const imageNode = args.imageRef.current
-        if (imageNode) {
-          imageNode.src = settledUrl
-        }
-        args.commitDecodedFrame(settledUrl, settledMetadata)
-      }
-    })
+    controllerRef.current = args.enabled
+      ? createRemoteBrowserLosslessSettleController({
+          isCurrentStreamToken: (candidate) =>
+            args.lifecycle.tokens.isCurrentStreamToken(candidate),
+          readTarget: () => args.runtimeTargetRef.current(),
+          readWorktree: () => args.runtimeWorktreeRef.current,
+          readPageId: () => args.lifecycle.tokens.remotePage,
+          captureLosslessPng: ({ target, worktree, pageId }) =>
+            callRuntimeRpc<BrowserScreenshotResult>(
+              target,
+              'browser.screenshot',
+              { worktree, page: pageId, format: 'png' },
+              { timeoutMs: 5_000, suppressFeatureInteraction: true, background: true }
+            ),
+          onSettledFrame: (settledUrl, settledMetadata) => {
+            const imageNode = args.imageRef.current
+            if (imageNode) {
+              imageNode.src = settledUrl
+            }
+            args.commitDecodedFrame(settledUrl, settledMetadata)
+          }
+        })
+      : NOOP_LOSSLESS_SETTLE_CONTROLLER
   }
   useEffect(() => {
     return () => {

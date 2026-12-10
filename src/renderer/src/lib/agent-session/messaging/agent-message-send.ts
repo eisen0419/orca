@@ -4,6 +4,7 @@ import { sendNotesToActiveAgentSession } from './terminal/active-agent-note-send
 import { relaunchFailedStructuredAgentSessionWithMessage } from '../launch/structured-agent-session-launch-message'
 import { getStructuredAgentSessionLaunchLifecycle } from '../launch/structured-agent-session-launch-registry'
 import { structuredAgentSessionLaunchHasRetainedInput } from '../launch/structured-agent-session-launch-input'
+import { getCrossHostInlineSession } from '../launch/cross-host/cross-host-inline-session-registry'
 import { sendStructuredAgentSessionMessage } from '@/components/native-chat/session/structured/delivery/structured-agent-session-message-sender'
 import { structuredAgentSessionTargetForTab } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
 import { useAppStore } from '@/store/index'
@@ -42,10 +43,12 @@ export async function sendMessageToAgent(args: {
     return { status: 'not-writable', code: 'session-send-refused' }
   }
   const lifecycle = getStructuredAgentSessionLaunchLifecycle(worktreeId, target.sessionId)
+  const isCrossHostInlineSession = getCrossHostInlineSession(target.sessionId) !== null
   // A chat still starting takes no send yet: the notes wait, as its composer would.
   if (
     lifecycle === 'pending' ||
     (lifecycle === 'visibility-unknown' &&
+      !isCrossHostInlineSession &&
       !structuredAgentSessionLaunchHasRetainedInput(worktreeId, target.sessionId))
   ) {
     return { status: 'not-ready', code: 'session-send-refused' }

@@ -44,6 +44,7 @@ import { RemoteBrowserPageToolbar } from './remote-browser-page-toolbar'
 import { useRemoteBrowserPageFileDrop } from './use-remote-browser-page-file-drop'
 import { RemoteBrowserPageViewport } from './remote-browser-page-viewport'
 import { useRemoteBrowserPageAnnotate } from './use-remote-browser-page-annotate'
+import { useCrossHostRemotePopupSync } from './use-cross-host-remote-popup-sync'
 
 export function RemoteBrowserPagePane({
   browserTab,
@@ -230,13 +231,16 @@ export function RemoteBrowserPagePane({
 
   const { markup, pickerAvailable, annotateTools, annotateOverlays, pagePointerOwned } =
     useRemoteBrowserPageAnnotate({
+      ...remotePageTarget,
       browserTab,
       workspaceId,
       worktreeId,
       isActive,
       chromeShortcutScope,
       busy,
+      frameUrl: frameState.streamFrameUrlRef.current,
       hasFrame: frameState.hasFrame,
+      frameCleanMark: frameState.frameMetadataRef.current?.cleanMark,
       subscribeFrames: frameState.subscribeFrames,
       stagedPage,
       grabSupported,
@@ -244,24 +248,20 @@ export function RemoteBrowserPagePane({
       imageRef,
       remoteViewportRef,
       markupPortalContainer,
-      runtimeEnvironmentId,
       remotePageId,
-      runtimeTarget,
-      runtimeWorktree,
-      lifecycle,
       inputQueue
     })
-
-  const {
-    getRemoteImagePoint,
-    handleRemotePointerDown,
-    handleRemotePointerUp,
-    handleRemotePointerMove,
-    attachKeyboardProxy,
-    keyboardProxyHandlers,
-    runRemoteEditCommand,
-    selectPopupElement
-  } = useRemoteBrowserPageInput({
+  const onAfterPointerRelease = useCrossHostRemotePopupSync({
+    localWorktreeId: worktreeId,
+    sourceWorkspaceId: workspaceId,
+    runtimeEnvironmentId,
+    remoteWorktreeId: remotePageHandle?.remoteWorktreeId,
+    runtimeWorktree,
+    remotePageId,
+    stagedPage,
+    isActive
+  })
+  const input = useRemoteBrowserPageInput({
     ...remotePageTarget,
     busy,
     pickerAvailable,
@@ -278,14 +278,15 @@ export function RemoteBrowserPagePane({
     scheduleRemoteTabInfoRefresh,
     isActive,
     mountedRef,
-    getPageUrl: () => browserTab.url
+    getPageUrl: () => browserTab.url,
+    onAfterPointerRelease
   })
 
   const attachFileDrop = useRemoteBrowserPageFileDrop({
     ...remotePageTarget,
     remoteViewportRef,
     getPageUrl: () => browserTab.url,
-    getRemoteImagePoint
+    getRemoteImagePoint: input.getRemoteImagePoint
   })
 
   const zoom = useRemoteBrowserPageZoom({
@@ -300,7 +301,7 @@ export function RemoteBrowserPagePane({
     imageRef,
     remoteViewportRef,
     hasFrame: frameState.hasFrame,
-    getRemoteImagePoint,
+    getRemoteImagePoint: input.getRemoteImagePoint,
     inputQueue,
     scheduleRemoteTabInfoRefresh,
     requestZoom: zoom.requestZoom
@@ -313,7 +314,7 @@ export function RemoteBrowserPagePane({
     hostContextMenus: lifecycle.hostContextMenus,
     browserTabUrl: browserTab.url,
     imageRef,
-    getRemoteImagePoint,
+    getRemoteImagePoint: input.getRemoteImagePoint,
     enqueueRemoteInput,
     mountedRef
   })
@@ -339,7 +340,7 @@ export function RemoteBrowserPagePane({
           linkTab={{ browserPageId: browserTab.id, worktreeId, runtimeEnvironmentId }}
           pageMenuDeps={{ ...remotePageTarget, enqueueRemoteInput }}
           actions={{
-            edit: runRemoteEditCommand,
+            edit: input.runRemoteEditCommand,
             // Omit OS default browser action so links inside remote streamed pages never open on this desktop.
             externalUrl: () => null,
             goBack: () => void runRemoteNavigation('browser.back'),
@@ -348,7 +349,7 @@ export function RemoteBrowserPagePane({
           }}
         />
       ) : null}
-      {selectPopupElement}
+      {input.selectPopupElement}
       <RemoteBrowserPageToolbar
         page={browserTab}
         workspaceId={workspaceId}
@@ -383,7 +384,7 @@ export function RemoteBrowserPagePane({
         attachFileDrop={attachFileDrop}
         imageRef={imageRef}
         keyboardProxyRef={keyboardProxyRef}
-        attachKeyboardProxy={attachKeyboardProxy}
+        attachKeyboardProxy={input.attachKeyboardProxy}
         feedbackBadgeRef={zoom.feedbackBadgeRef}
         find={find}
         hasFrame={frameState.hasFrame}
@@ -408,11 +409,11 @@ export function RemoteBrowserPagePane({
         onNavigateToUrl={navigateToUrl}
         onReconnect={reconnectRemoteStream}
         onBeforeProceedCertificate={abandonRemoteNavigation}
-        handleRemotePointerDown={handleRemotePointerDown}
-        handleRemotePointerUp={handleRemotePointerUp}
+        handleRemotePointerDown={input.handleRemotePointerDown}
+        handleRemotePointerUp={input.handleRemotePointerUp}
         handleRemoteContextMenu={handleRemoteContextMenu}
-        keyboardProxyHandlers={keyboardProxyHandlers}
-        handleRemotePointerMove={handleRemotePointerMove}
+        keyboardProxyHandlers={input.keyboardProxyHandlers}
+        handleRemotePointerMove={input.handleRemotePointerMove}
         annotateOverlays={annotateOverlays}
       />
     </div>

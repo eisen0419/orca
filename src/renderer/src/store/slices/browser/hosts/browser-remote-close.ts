@@ -25,7 +25,11 @@ export function closeRemoteBrowserPageInOwningEnvironment(
       return
     }
     recordCloseIntents([
-      { environmentId: handle.environmentId, browserPageId: handle.remotePageId, worktreeId }
+      {
+        environmentId: handle.environmentId,
+        browserPageId: handle.remotePageId,
+        worktreeId: effectiveWorktreeId
+      }
     ])
   })
 }

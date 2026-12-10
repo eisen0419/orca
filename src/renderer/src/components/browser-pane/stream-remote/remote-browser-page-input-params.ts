@@ -47,4 +47,5 @@ export type RemoteBrowserPageInputParams = {
   mountedRef: React.RefObject<boolean>
   setPaneNotice: (notice: RemoteBrowserPaneNotice | null) => void
   getPageUrl: () => string
+  onAfterPointerRelease?: (button: 'left' | 'middle' | 'right') => void
 }

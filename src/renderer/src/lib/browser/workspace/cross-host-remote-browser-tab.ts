@@ -8,6 +8,10 @@ import type {
   BrowserOpenOutcome
 } from '../navigation/browser-link-destination'
 import { toRuntimeWorktreeSelector } from '@/runtime/rpc/targets/runtime-worktree-selector'
+import {
+  ensureCrossHostRemotePopupBaseline,
+  noteKnownCrossHostRemotePageId
+} from '@/components/browser-pane/stream-remote/use-cross-host-remote-popup-sync'
 import { useAppStore } from '@/store/index'
 import type { TabSplitTarget } from '@/store/slices/tabs/tabs-slice-contract'
 import { resolveRemoteBrowserWorktreeId } from './cross-host-remote-browser-hosts'
@@ -66,13 +70,15 @@ export async function openCrossHostRemoteBrowserTabInLocalWorkspace(args: {
       args.localWorktreeId,
       args.remoteEnvironmentId
     )
+    await ensureCrossHostRemotePopupBaseline(args.remoteEnvironmentId, remoteWorktreeId)
     let createReply = await callRemoteRuntime<{ browserPageId?: string }>(
       args.remoteEnvironmentId,
       'browser.tabCreate',
       {
         worktree: toRuntimeWorktreeSelector(remoteWorktreeId),
         url: targetUrl,
-        activate: false
+        activate: true,
+        navigation: 'caller'
       }
     )
     if (
@@ -86,13 +92,15 @@ export async function openCrossHostRemoteBrowserTabInLocalWorkspace(args: {
         args.remoteEnvironmentId,
         { forceRefresh: true }
       )
+      await ensureCrossHostRemotePopupBaseline(args.remoteEnvironmentId, remoteWorktreeId)
       createReply = await callRemoteRuntime<{ browserPageId?: string }>(
         args.remoteEnvironmentId,
         'browser.tabCreate',
         {
           worktree: toRuntimeWorktreeSelector(remoteWorktreeId),
           url: targetUrl,
-          activate: false
+          activate: true,
+          navigation: 'caller'
         }
       )
     }
@@ -102,6 +110,7 @@ export async function openCrossHostRemoteBrowserTabInLocalWorkspace(args: {
       )
     }
     const remotePageId = createReply.result.browserPageId
+    noteKnownCrossHostRemotePageId(args.remoteEnvironmentId, remoteWorktreeId, remotePageId)
     const latestState = useAppStore.getState()
     const stillOpen = (latestState.browserTabsByWorktree[args.localWorktreeId] ?? []).some(
       (tab) => tab.id === browserWorkspace.id
